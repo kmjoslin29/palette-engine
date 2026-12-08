@@ -190,6 +190,8 @@ check('Markdown is deterministic', PE.markdownSpec(MA) === PE.markdownSpec(model
 check('D: 3 unresolved failures are reported and block every exporter', MD.unresolved.length === 3 && [PE.forgeTokens, PE.dtcgTokens, PE.cssVariables, PE.markdownSpec, PE.buildAse].every((f) => { try { f(MD); return false; } catch (e) { return e instanceof PE.ExportBlockedError && e.items.length === 3; } }));
 check('D: the model itself still builds (so the UI can show what is blocking)', MD.colors.length === 1 && MD.failures.length === 3);
 check('B: accepting every failure with a note lifts the block', MB.unresolved.length === 0 && (() => { PE.forgeTokens(MB); return true; })());
+check('D50: a descriptor seed ends its evidence with the association note, in the model and in the Markdown spec', (() => { const ev = MB.colors[0].evidence; return ev.length >= 2 && ev[ev.length - 1].claim === PE.ASSOCIATION_NOTE && ev[ev.length - 1].tier === null && norm(PE.markdownSpec(MB)).includes(norm(PE.ASSOCIATION_NOTE)); })());
+check('D50: a designer color and a lens color carry no association note', ![...MA.colors].some((c) => c.evidence.some((e) => e.claim === PE.ASSOCIATION_NOTE)));
 check('a whitespace-only note does not count as accepted', (() => { const s = stateB(); s.accepted[PE.acceptKey('light', 'onSurface', 'surface', 'text')] = '   \n '; return model(s).unresolved.length === 1; })());
 check('with no lookup tables the exports still build and say print is unavailable', (() => { const m = PE.buildExportModel(stateA(), {}, { lex, date: '2026-09-28' }); return m.colors[0].print === null && /lookup tables did not load/.test(PE.markdownSpec(m)) && JSON.parse(PE.forgeTokensJson(m)).color.brand.primary.$extensions['com.kwadejoslin.palette'].print === null; })());
 

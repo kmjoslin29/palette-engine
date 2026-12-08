@@ -201,3 +201,7 @@ After pe-update67 (9904120), Kwade asked whether the README screenshots needed u
 ## 2026-11-20: Thresholds kept (pe-update69, docs only)
 
 Kwade committed pe-update68 as 5d0db1a. He had tried the D47 and D49 thresholds on the live page (chroma 10 for a gray, ΔE00 10 for "New color", the fix's 15° hue limit) and found they work visually, so C51 is closed with the values unchanged. He is also fine with a suggested fix landing outside print gamut, since the palette review flags it and names the nearest printable color. Still open from these updates: C49, his NVDA session on the new controls.
+
+## 2026-12-08: Associations, not effects (pe-update70)
+
+A research pass on print, perception, psychology and interfaces (a claude.ai Doc, "Palette Engine — Research Expansion 2026-12") found nothing that moves a lexicon tier, and one wording gap: Jonauskaite & Mohr (2025) show the color-emotion literature measures associations, mostly in the abstract. Kwade chose to say so everywhere (D50): the word groups are renamed, the seed list and footer carry the point, and every export ends a descriptor color's evidence with the same note. The red-attractiveness and red-performance findings are recorded as excluded with their meta-analyses. Kwade also agreed the next two updates: a second color-blindness model (C52) and a client's own printer profile (C53, probe first).

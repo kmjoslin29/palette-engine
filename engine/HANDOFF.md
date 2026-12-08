@@ -118,6 +118,8 @@ Start a new session for this. Read `TO-CONFIRM.md` first.
 
 ## Starting a new session
 
+**State on 2026-12-08 (pe-update70):** D50: descriptor results are worded as associations, not effects (word-group labels, a seed-list note, the footer, and a closing evidence note on descriptor colors in every export); the red findings are recorded as excluded in `docs/03`. End to end now 169 checks. Next: C52 (second color-blindness model, pe-update71) and C53 (client printer profile, probe first); still open, C49 (NVDA) and C38.
+
 **State on 2026-11-20 (pe-update69):** pe-update67 is committed as 9904120 and pe-update68 (README screenshots retaken in IBM Plex, three new images) as 5d0db1a; Kwade tried the fix on the live page. pe-update69 closes C51: he checked the D47 and D49 thresholds visually and kept them, and a fix outside print gamut is acceptable to him. Next: C49 (NVDA) and the UI/UX pass (C38).
 
 **Earlier, pe-update67:** pe-update66 is committed as be817b1. pe-update67 adds the nearest fix for color-blind views (D49, `engine/fix.js`: `nearestFix`; `keyRoleOf` and `hexFromHct` in `palette.js`): a button on each existing color shows the closest color within 15° of hue that clears the color-blind pairs (or the best partial), and Make it the proposal sets it with origin `fix`. Next: C49 (NVDA), C51 (thresholds on real palettes) and the UI/UX pass (C38).

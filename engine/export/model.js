@@ -13,6 +13,9 @@ import { de00 } from '../de.js';
 import { labD50 } from '../color.js';
 import { nearNeutral } from '../palette.js';
 
+// D50: descriptor evidence is about associations people report, not effects a color has on them.
+export const ASSOCIATION_NOTE = 'These words and colors are associations people reported in the studies, not effects: the research does not show that a color changes how people feel or act.';
+
 export const NS = 'com.kwadejoslin.palette';
 export const GENERATOR = { name: 'Palette Engine', phase: 5 };
 export const SLOTS = [['primary', 'Primary'], ['secondary', 'Secondary'], ['tertiary', 'Tertiary']];
@@ -62,10 +65,10 @@ function evidenceFor(slot, rec, seedHex, ctx) {
         for (const t of cand.supporting) out.push({ claim: `“${t.term}” supports this color${t.contribution ? ` (evidence score ${t.contribution > 0 ? '+' : ''}${t.contribution.toFixed(2)})` : ' (range met)'}.`, tier: t.tier, sources: srcOf((rowOf(t.term) || {}).sources) });
         for (const t of cand.conflicting) out.push({ claim: `“${t.term}” works against this color (${t.contribution.toFixed(2)}).`, tier: t.tier, sources: srcOf((rowOf(t.term) || {}).sources) });
         if (cand.unaddressed.length) out.push({ claim: `Not addressed by this color: ${cand.unaddressed.map((t) => t.term).join(', ')}.`, tier: null, sources: [] });
-        if (out.length) return out;
+        if (out.length) { out.push({ claim: ASSOCIATION_NOTE, tier: null, sources: [] }); return out; }
       }
     }
-    return [{ claim: `Chosen from the descriptor words “${words}”. This lexicon version no longer reproduces the candidate, so only its weakest tier is kept.`, tier: rec.tier, sources: [] }];
+    return [{ claim: `Chosen from the descriptor words “${words}”. This lexicon version no longer reproduces the candidate, so only its weakest tier is kept.`, tier: rec.tier, sources: [] }, { claim: ASSOCIATION_NOTE, tier: null, sources: [] }];
   }
   const lensId = rec.lens || (rec.origin.startsWith('harmony:') ? rec.origin.slice(8) : null);
   const lens = LENSES[lensId];

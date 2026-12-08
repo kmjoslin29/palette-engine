@@ -325,7 +325,7 @@ function toggleTerm(row) {
 function renderWords() {
   const res = S.searched ? PE.matchDescriptors(S.words, IX) : null;
   const matchedIds = new Set(PE.matchTerms(S.words, IX).matched.map((m) => m.id));
-  const groups = [['perceptual', 'How it feels'], ['personality', 'Brand personality'], ['emotion', 'Emotions']];
+  const groups = [['perceptual', 'Perceived qualities'], ['personality', 'Brand personality'], ['emotion', 'Associated emotions']];
   const node = h('div', { class: 'stack' },
     h('div', { class: 'stack-s' }, field('words-input', 'Descriptor words', S.words, { placeholder: 'calm, trustworthy, modern',
       support: 'Words match the lexicon, its synonyms, the studies\' own words and their forms (calming, calm). A near-synonym lowers the evidence tier one step; any other word is flagged, never guessed.', oninput: (v) => { S.words = v; S.searched = false; save(); }, onenter: () => findSeeds() }),
@@ -346,6 +346,7 @@ function renderMatch(res) {
     res.note && notice('', res.note),
     res.seeds.length > 0 && [filterBar(false), filteredGrid(res.seeds.map((s) => ({ ...s, acc: s.accessibility })), false, seedCandidateCard)],
     h('p', { class: 'small muted' }, 'Ranked by how well the evidence supports each one. Accessibility is shown beside it and changes nothing unless you turn a filter on.'),
+    res.seeds.length > 0 && h('p', { class: 'small muted', 'data-association-note': '' }, 'Each candidate is a color people in the studies associated with these words. An association is not an effect: the research does not show that a color changes how people feel or act.'),
     res.seeds.length > 0 && h('p', { class: 'small muted', 'data-band-note': '' }, 'Color-word bands (blue, green and so on) are design choices, centered on colors the studies measured; their edges are low confidence.'));
 }
 function seedCandidateCard(s) {
@@ -1093,7 +1094,7 @@ function renderFoot() {
   $('#foot').replaceChildren(
     h('div', { class: 'row' }, h('h4', null, 'Evidence tiers'), TIERS.slice().reverse().map((t) => tierPill(t))),
     h('p', null, 'Well-established: standards and measurement science. Supported but contested: peer-reviewed effects that depend on context. Low confidence: weak or poorly replicated evidence, or an engineering choice. Speculative: convention, shown but not scored.'),
-    h('p', null, 'These findings are averages across the people studied. A review of the research notes that age, culture, design training and the setting a color appears in can shift how it is rated, so check a suggestion with your own audience. Many of the studies behind these suggestions showed people one color, or one pair, under controlled lighting. Colors on your screen or in print can look different, and a full palette in real use can behave differently.'),
+    h('p', null, 'These findings are associations, and they are averages across the people studied. A 2025 review of 128 years of research found color and emotion associations consistent across studies and cultures, but most were measured in the abstract, so whether a color changes how people feel in a real setting is not established. A review of the research notes that age, culture, design training and the setting a color appears in can shift how it is rated, so check a suggestion with your own audience. Many of the studies behind these suggestions showed people one color, or one pair, under controlled lighting. Colors on your screen or in print can look different, and a full palette in real use can behave differently.'),
     h('p', null, 'Print swatches are lookup-table approximations, not proofs. Spot names are approximate and unlicensed; verify against a physical guide. Pantone is a trademark of its owner.'),
     h('details', null, h('summary', null, 'Print profile notices'),
       h('p', { class: 'small muted' }, 'The print tables are computed from these profiles. The profile files themselves are not part of this tool.'),

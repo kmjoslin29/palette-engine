@@ -35,6 +35,7 @@ async function resolveFailures(page) {
   check('the header frames the tool as a reference and support tool, not a brand generator, and says what is calculated and what is approximate (decision 222)', await page.$eval('header.top .scope', (e) => { const t = e.textContent; return /reference and support tool, not a brand generator/.test(t) && /Screen and contrast values are calculated/.test(t) && /research averages/.test(t) && /print and spot values are approximations/.test(t); }));
   check('the footer says the findings are averages across the people studied and can shift with age, culture, training and setting', /averages across the people studied/.test(foot) && /age, culture, design training and the setting/.test(foot));
   check('the footer says many studies used controlled stimuli and lighting, and that screen, print and full palettes can differ', /under controlled lighting/.test(foot) && /on your screen or in print can look different/i.test(foot) && /full palette in real use can behave differently/.test(foot));
+  check('D50: the footer cites the 2025 review: associations are consistent, effects in real settings are not established', /These findings are associations/.test(foot) && /2025 review of 128 years of research/.test(foot) && /not established/.test(foot));
   check('the footer credits ECI for the PSO tables and carries the registry notice for the FOGRA39 file (C30)', /computed from profiles published by ECI European Color Initiative/.test(foot) && /made available by VIGC, with permission of X-rite/.test(foot) && /may not be altered or sold without written permission of VIGC/.test(foot));
   await page.fill('#seed-input', 'not a color'); await page.click('button:has-text("Use this color")');
   check('a bad color gives a clear message and sets no seed', (await panelText(page)).includes('not a color this tool can read') && (await st(page)).seed === null);
@@ -110,6 +111,8 @@ async function resolveFailures(page) {
   const bt = await page.$eval('[data-beyond-tested]', (e) => e.textContent);
   check('a seed lighter than the study tested says so on its card, with the range', /Lighter than the study tested/.test(bt) && /between L 0\.30 and 0\.91/.test(bt) && /Low confidence/.test(bt), bt);
   check('the seed list says color-word bands are design choices with low-confidence edges', /Color-word bands[^.]*design choices[^.]*centered on colors the studies measured[^.]*low confidence/.test(await page.$eval('[data-band-note]', (e) => e.textContent)));
+  check('D50: the seed list says the candidates are associations, not effects', /associated with these words[^.]*\. An association is not an effect/.test(await page.$eval('[data-association-note]', (e) => e.textContent)));
+  check('D50: the word groups are labeled Perceived qualities and Associated emotions', /Perceived qualities/.test(await panelText(page)) && /Associated emotions/.test(await panelText(page)) && !/How it feels/.test(await panelText(page)));
   check('a strong-synonym match is labeled on the page', /peaceful → calm \(near-synonym, tier lowered\)/.test(await panelText(page)));
   await page.fill('#words-input', 'trustworthy, calm, zorpy'); await page.click('button:has-text("Find seed candidates")');
   await page.waitForSelector('text=Seed candidates');
