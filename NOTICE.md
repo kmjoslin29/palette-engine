@@ -38,5 +38,6 @@ Palette Engine's own code and documentation are released under the [MIT license]
     (reading colors given as words or `rgb()` strings; the engine passes hex only), so the build replaces it with a small hex-only module written for this
     project (`build/stubs/colorparsley-hex.js`). A test (`engine/test_apcastub.mjs`) compares the replacement with the real package and fails if any AGPL text
     reaches the built page. The real package is installed by `npm ci` for development and testing only and is not part of this repository.
+- **The Brettel (1997) matrices in `engine/brettel.js` and `engine/brettel_vectors.json`** come from DaltonLens-Python 0.1.5 (https://github.com/DaltonLens/DaltonLens-Python), MIT License, Copyright (c) 2021 DaltonLens. The MIT terms ask that this copyright notice and the permission notice be kept with copies: the permission notice is the same MIT text as this project's [LICENSE](LICENSE).
 - **Trademarks.** Pantone, Adobe, Illustrator, InDesign, Material Design and other names belong to their owners. This project is not affiliated
   with or endorsed by them.

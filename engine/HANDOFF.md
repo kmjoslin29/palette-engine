@@ -16,7 +16,8 @@ Last reviewed 2026-10-14 (through pe-update60).
 | `spot.js` | M4 | `parseEntries`, `score`, `band`, `BANDS` |
 | `harmony.js` | M5 | `harmonyCandidates`, `allCandidates`, `LENSES`, `accessibilityOf`, `nearestPassingLightness`, `ouLuoModel`, `ouLuoHarmony`, `OU_LUO_K` |
 | `palette.js` | M6 | `buildPalette(seed, supporting, {overrides})` (supporting roles: `secondary`, `tertiary`, and the extended `secondary2`, `secondary3`, `tertiary2`, `tertiary3` with optional `harmonize`; returns `extended` and `brandCvd` too, D44), `rolesOf`, `extRoles`, `extTier`, `harmonizeToward`, `keyRoleOf`, `hexFromHct`, `nearestPassingTone`, `hctOf`, `referenceScheme`, `ALL_ROLES`, `MAX_PER_TIER`. Needs the bundle (rule 6). Material 2021 spec by default |
-| `checks.js` | M7 | `contrastRatio`, `textContrast`, `nonTextContrast`, `contrastMatrix`, `apcaScore`, `APCA_INFO`, `simulateCvd`, `cvdDistinctPairs`, `printLegibility` |
+| `checks.js` | M7 | `contrastRatio`, `textContrast`, `nonTextContrast`, `contrastMatrix`, `apcaScore`, `APCA_INFO`, `simulateCvd` (optional preview severity), `CVD_SEVERITIES`, `cvdDistinctPairs`, `cvdModelCompare` (D51), `printLegibility` |
+| `brettel.js` | D51 | `BRETTEL`, `brettelRgb`, `brettelHex`: Brettel et al. (1997) from DaltonLens numbers (`build/make_brettel.py`, checked by `test_cvd`) |
 | `matcher.js` | M8 | `indexLexicon`, `matchTerms`, `matchDescriptors`, `ouScores` (JS mirror of `build_lexicon.ou_scores`), `WORD_FORMS`, `baseForms`, `lowerTier`, `leanTestedRange` |
 | `analyze.js` | glue | `analyze(input, luts)`: screen record, print per profile, gamut, P3 flag |
 | `de.js` | shared | `de00` |
@@ -46,7 +47,7 @@ and example builders), `data/` (LUTs, lexicon, accuracy report), `examples/fernh
 7. **WCAG vs APCA:** WCAG 2.2 (`checks.js#textContrast`) is the pass/fail floor. APCA (`checks.js#apcaScore`) is advisory only, never a gate, never applied to print
    (its license restricts it to web content).
 8. **CVD simulation is Machado et al. 2009** via culori's `filterDeficiencyProt/Deuter/Trit` at full severity. `checks.js#cvdDistinctPairs` flags role pairs whose
-   simulated ΔE00 is under 10.
+   simulated ΔE00 is under 10. Brettel et al. (1997) is a second opinion only (D51): `cvdModelCompare` lists disagreements, never flags; the fix's `second` field counts Brettel pairs.
 9. **Evidence shown beside accessibility.** Every suggestion shows its evidence tier and its accessibility side by side, in the same card treatment. Rank by
    evidence fit. Accessibility never silently re-ranks or hides a candidate; offer filters instead. Report each accessibility problem with its fix where one exists
    (the nearest passing tone in the same hue).
@@ -117,6 +118,8 @@ Start a new session for this. Read `TO-CONFIRM.md` first.
 **Routine: `apca-w3` releases (its licence makes keeping current a duty).** Before each release run `npm view apca-w3 version`. If it is newer than the installed 0.1.9, read its license and release notes, upgrade, run `npm test` (`engine/test_apcastub.mjs` fails if the new version needs more than hex strings or changes its banner), and check the Checks step names the new version. The text on that step is read from the package at build time.
 
 ## Starting a new session
+
+**State on 2026-12-08 (pe-update71):** pe-update70 is committed as a849cca. pe-update71 adds Brettel et al. (1997) as a second color-blindness opinion (D51, C52 closed): a "Models disagree" note in Checks, a model and severity view switch for the swatches, and a Brettel count in the fix result; flags still come from Machado alone and exports are unchanged. New suite `engine/test_cvd.mjs`; end to end 174 checks. Next: C53, the client printer profile, starting with its probe.
 
 **State on 2026-12-08 (pe-update70):** D50: descriptor results are worded as associations, not effects (word-group labels, a seed-list note, the footer, and a closing evidence note on descriptor colors in every export); the red findings are recorded as excluded in `docs/03`. End to end now 169 checks. Next: C52 (second color-blindness model, pe-update71) and C53 (client printer profile, probe first); still open, C49 (NVDA) and C38.
 

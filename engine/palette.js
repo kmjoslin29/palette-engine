@@ -13,7 +13,7 @@ import {
   Hct, DynamicScheme, TonalPalette, MaterialDynamicColors, Variant,
   argbFromHex, hexFromArgb, SchemeTonalSpot, Blend,
 } from '@material/material-color-utilities';
-import { textContrast, nonTextContrast, cvdDistinctPairs } from './checks.js';
+import { textContrast, nonTextContrast, cvdDistinctPairs, cvdModelCompare } from './checks.js';
 import { de00 } from './de.js';
 import { labD50 } from './color.js';
 
@@ -164,8 +164,9 @@ function checkScheme(scheme, pal, colorblindRoles, extIds = []) {
     rows.push(row);
     if (!r.pass) failures.push(row);
   }
-  const cvd = cvdDistinctPairs(Object.fromEntries(colorblindRoles.map((r) => [r, scheme[r]])));
-  return { rows, failures, cvd, pass: failures.length === 0 };
+  const cbMap = Object.fromEntries(colorblindRoles.map((r) => [r, scheme[r]]));
+  const cvd = cvdDistinctPairs(cbMap);
+  return { rows, failures, cvd, cvdSecond: cvdModelCompare(cbMap), pass: failures.length === 0 };
 }
 
 /**
@@ -202,6 +203,7 @@ export function buildPalette(seed, supporting = [], opts = {}) {
   const brandColors = { primary: seed.toLowerCase() };
   for (const x of supporting || []) brandColors[x.role] = x.hex.toLowerCase();
   const brandCvd = Object.keys(brandColors).length > 1 ? cvdDistinctPairs(brandColors) : [];
+  const brandCvdSecond = Object.keys(brandColors).length > 1 ? cvdModelCompare(brandColors) : [];
   const brandTone = seedHct.tone;
   const brand = {
     hex: seed.toLowerCase(),
@@ -211,7 +213,7 @@ export function buildPalette(seed, supporting = [], opts = {}) {
     exact: schemes.light.primary.toLowerCase() === seed.toLowerCase(),
   };
   const ext = extended.map(({ palette, schemes: _s, ...e }) => e);
-  return { spec, tones, schemes, brand, extended: ext, brandColors, brandCvd, checks, overridden: applied, pass: checks.light.pass && checks.dark.pass };
+  return { spec, tones, schemes, brand, extended: ext, brandColors, brandCvd, brandCvdSecond, checks, overridden: applied, pass: checks.light.pass && checks.dark.pass };
 }
 
 /** Every role in a built palette, core first, then each extended color's four roles in slot order. */

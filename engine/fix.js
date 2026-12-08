@@ -12,6 +12,7 @@
 import { Hct, argbFromHex, hexFromArgb } from '@material/material-color-utilities';
 import { buildPalette, keyRoleOf, NEAR_NEUTRAL_CHROMA, nearNeutral } from './palette.js';
 import { simulateCvd } from './checks.js';
+import { brettelHex } from './brettel.js';
 import { de00 } from './de.js';
 import { labD50 } from './color.js';
 import { supportSlots } from './project.js';
@@ -25,10 +26,13 @@ const hueDiff = (a, b) => { let d = a - b; while (d > 180) d -= 360; while (d < 
 /** Lab of each color's simulation per type, so each candidate only simulates itself. */
 const simLabs = (hexes) => Object.fromEntries(TYPES.map((t) => [t, hexes.map((x) => ({ id: x.id, lab: labD50(simulateCvd(x.hex, t)) }))]));
 
-function pairsUnder(candHex, sims) {
+/** The same with Brettel et al. (1997), for the second-opinion count only (D51); the search never uses it. */
+const simLabsB = (hexes) => Object.fromEntries(TYPES.map((t) => [t, hexes.map((x) => ({ id: x.id, lab: labD50(brettelHex(x.hex, t)) }))]));
+
+function pairsUnder(candHex, sims, sim = simulateCvd) {
   const out = [];
   for (const t of TYPES) {
-    const me = labD50(simulateCvd(candHex, t));
+    const me = labD50(sim(candHex, t));
     for (const o of sims[t]) { const d = de00(me, o.lab); if (d < LINE) out.push({ other: o.id, type: t, dE00: r1(d) }); }
   }
   return out;
@@ -44,6 +48,7 @@ function pairsUnder(candHex, sims) {
  *   { status: 'neutral' }                                     the color is a gray; offer Treat as neutral instead;
  *   { status: 'unavailable', reason }                         no such existing color.
  * before / after: { brand: [{other, type, dE00}], roles: { light: [...], dark: [...] } } for pairs under the line.
+ * second (D51): the same pair counts under Brettel et al. (1997), { before, after? }: a second opinion, never part of the search.
  */
 export function nearestFix(state, tier, i, { hueLimit = FIX_HUE_LIMIT } = {}) {
   const slots = supportSlots(state);
@@ -69,8 +74,13 @@ export function nearestFix(state, tier, i, { hueLimit = FIX_HUE_LIMIT } = {}) {
   };
   const report = (hex) => ({ brand: pairsUnder(hex, brandSims), roles: rolesUnder(hex) });
   const count = (r) => r.brand.length + r.roles.light.length + r.roles.dark.length;
+  // Second opinion (D51): how many of the same pairs Brettel puts under the line.
+  const brandSimsB = simLabsB(others);
+  const roleSimsB = { light: simLabsB(keyIds.map((r) => ({ id: r, hex: pal.schemes.light[r] }))), dark: simLabsB(keyIds.map((r) => ({ id: r, hex: pal.schemes.dark[r] }))) };
+  const countB = (hex) => { const kr = keyRoleOf(hex, me.id, seed, { harmonize }); return pairsUnder(hex, brandSimsB, brettelHex).length + pairsUnder(kr.light, roleSimsB.light, brettelHex).length + pairsUnder(kr.dark, roleSimsB.dark, brettelHex).length; };
   const before = report(orig);
-  if (count(before) === 0) return { status: 'clear', before };
+  const second = { before: countB(orig) };
+  if (count(before) === 0) return { status: 'clear', before, second };
 
   const o = Hct.fromInt(argbFromHex(orig)); const oLab = labD50(orig);
   const seen = new Map();
@@ -100,7 +110,7 @@ export function nearestFix(state, tier, i, { hueLimit = FIX_HUE_LIMIT } = {}) {
   best = pick(live(), 1200) || best;
   const pack = (x, status) => {
     const after = report(x.hex);
-    return { status, hex: x.hex, dE00: r1(x.dE), hueShift: r1(hueDiff(x.hue, o.hue)), before, after };
+    return { status, hex: x.hex, dE00: r1(x.dE), hueShift: r1(hueDiff(x.hue, o.hue)), before, after, second: { ...second, after: countB(x.hex) } };
   };
   if (best) return pack(best, 'fixed');
   // Nothing clears every pair. Rank: fewer brand-color pairs first (the color as printed and in the logo), then fewer
@@ -111,6 +121,6 @@ export function nearestFix(state, tier, i, { hueLimit = FIX_HUE_LIMIT } = {}) {
   let top = null; let topK = null;
   for (const x of ranked) { const r = rolesUnder(x.hex); const k = key(x.brand.length, r.light.length + r.dark.length, x.dE); if (!topK || better(k, topK) < 0) { top = x; topK = k; } }
   const origK = key(before.brand.length, before.roles.light.length + before.roles.dark.length, 0);
-  if (!top || better([topK[0], topK[1], 0], origK) >= 0) return { status: 'none', before };
+  if (!top || better([topK[0], topK[1], 0], origK) >= 0) return { status: 'none', before, second };
   return pack(top, 'partial');
 }

@@ -4,6 +4,7 @@ export * from './lut.js';
 export * from './gamut.js';
 export * from './spot.js';
 export * from './checks.js';
+export * from './brettel.js';
 export * from './palette.js';
 export { de00 } from './de.js';
 export * from './harmony.js';

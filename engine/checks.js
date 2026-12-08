@@ -7,6 +7,7 @@
 // §5 print note).
 
 import { wcagContrast, filterDeficiencyProt, filterDeficiencyDeuter, filterDeficiencyTrit, formatHex } from 'culori';
+import { brettelHex } from './brettel.js';
 import { calcAPCA } from 'apca-w3';
 import { labD50 } from './color.js';
 import { de00 } from './de.js';
@@ -71,12 +72,20 @@ const CVD_FILTERS = {
   tritan: filterDeficiencyTrit(1),
 };
 
-/** Simulated hex for one color under one CVD type at full severity. */
-export function simulateCvd(color, type) {
-  const filter = CVD_FILTERS[type];
+const MAKERS = { protan: filterDeficiencyProt, deutan: filterDeficiencyDeuter, tritan: filterDeficiencyTrit };
+
+/**
+ * Simulated hex for one color under one CVD type. Machado et al. 2009 at full severity unless a severity (0-1) is given;
+ * severity is for previews only (D51): every check uses full severity, the worst case.
+ */
+export function simulateCvd(color, type, severity = 1) {
+  const filter = severity === 1 ? CVD_FILTERS[type] : MAKERS[type] && MAKERS[type](Math.min(1, Math.max(0, severity)));
   if (!filter) throw new Error(`Unknown CVD type: ${type} (expected protan, deutan, or tritan)`);
   return formatHex(filter(color));
 }
+
+/** The preview severities offered on the page (D51). Values are Machado's severity scale; the names are a convention. */
+export const CVD_SEVERITIES = [{ id: 'full', label: 'Full', value: 1 }, { id: 'strong', label: 'Strong', value: 0.7 }, { id: 'mild', label: 'Mild', value: 0.4 }];
 
 const CVD_DISTINCT_DE00 = 10; // build spec §10 default
 
@@ -104,6 +113,28 @@ export function cvdDistinctPairs(colors) {
     }
   }
   return flags;
+}
+
+/**
+ * Second opinion (D51): every pair where Brettel, Viénot & Mollon (1997) and Machado et al. (2009) land on different
+ * sides of the ΔE00 10 line, with both distances. Machado stays the pass/fail line; this never adds or removes a failure.
+ * flaggedBy is the model that puts the pair under the line.
+ */
+export function cvdModelCompare(colors) {
+  const roles = Object.keys(colors);
+  const out = [];
+  for (const type of Object.keys(CVD_FILTERS)) {
+    const m = {}; const b = {};
+    for (const role of roles) { m[role] = labD50(simulateCvd(colors[role], type)); b[role] = labD50(brettelHex(colors[role], type)); }
+    for (let i = 0; i < roles.length; i++) for (let j = i + 1; j < roles.length; j++) {
+      const x = roles[i]; const y = roles[j];
+      const dm = de00(m[x], m[y]); const db = de00(b[x], b[y]);
+      if ((dm < CVD_DISTINCT_DE00) !== (db < CVD_DISTINCT_DE00)) {
+        out.push({ a: x, b: y, type, machado: Math.round(dm * 10) / 10, brettel: Math.round(db * 10) / 10, flaggedBy: dm < CVD_DISTINCT_DE00 ? 'machado' : 'brettel' });
+      }
+    }
+  }
+  return out;
 }
 
 // --- Print legibility (no WCAG in print) ------------------------------------

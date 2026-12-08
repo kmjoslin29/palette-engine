@@ -85,6 +85,7 @@ colors on soft evidence, and returns 3–5 seeds ranked by evidence only, never 
 | Non-text contrast (SC 1.4.11) | 3:1 for component boundaries and meaningful graphics | Hard gate on UI pairs |
 | Use of color (SC 1.4.1) | Not the only signal | Warning when key roles collapse under color-blind views |
 | Color-blind simulation | Machado et al. 2009 at full severity, protan, deutan, tritan; roles closer than ΔE2000 10 are flagged | Warning (the threshold is a convention, low confidence) |
+| Second opinion (D51) | Brettel, Viénot & Mollon 1997, full dichromacy; pairs where it and Machado fall on different sides of ΔE2000 10 | A note with both distances, never a flag |
 | APCA Lc | Advisory readability score | Web content only, never used in print, never a gate (its license limits use, and WCAG 3 is a draft) |
 | Print legibility | ΔL* between text and background under the chosen profile | Guide only; WCAG does not apply to print |
 
@@ -106,6 +107,8 @@ WCAG 2.2 is the floor; both the tone-gap logic and the contrast maths run, and W
 - Jonauskaite & Mohr (2025), "Do we feel colours? A systematic review of 128 years of psychological research linking colours and emotions", Psychonomic Bulletin & Review, DOI 10.3758/s13423-024-02615-z (open access): basis for D50's wording.
 - Excluded, with reasons below: Lehmann, Elliot & Calin-Jageman (2018), Evolutionary Psychology, DOI 10.1177/1474704918802412, meta-analysis of red and attractiveness; Wagge et al. (2019), Collabra: Psychology 5(1), 5, DOI 10.1525/collabra.177, CREP replications of the red-romance effect; Gnambs (2020), Psychonomic Bulletin & Review 27(6), 1374-1382, meta-analysis of red and cognitive performance.
 - Machado, Oliveira & Fernandes (2009): color-vision-deficiency simulation (via culori).
+- Brettel, Viénot & Mollon (1997), J. Optical Society of America A 14(10), 2647-2655: dichromat simulation, the D51 second opinion, as implemented in DaltonLens-Python 0.1.5 (MIT).
+- Simon-Liedtke & Farup (2016), J. Imaging Science and Technology 60(5), 050409: a behavioral test in which Brettel's method beat Kotera's for deutans (D51).
 - Context only (secondary): Sanad (2017), "A study of the factors affecting colour meaning and emotional response", New Trends and Issues Proceedings on Humanities and Social Sciences 4(11), 11–22 (6th World Conference on Design and Arts, Zagreb, 2017). A literature review; see below.
 - Context only (secondary): Elliot (2015), Frontiers in Psychology 6:368 (open access), and Elliot & Maier (2014), Annual Review of Psychology 65, 95-120: reviews of color and psychological functioning. Reviewed; no number used. See below.
 - Ottosson (2020), Oklab. CIE S 017:2020, International Lighting Vocabulary.

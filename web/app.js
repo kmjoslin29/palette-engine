@@ -667,6 +667,9 @@ function fixRow(tier, i, s) {
   };
   const stale = res && res.forKey !== sig();
   const n = (x) => x.brand.length + x.roles.light.length + x.roles.dark.length;
+  const pl = (k) => `${k} pair${k === 1 ? '' : 's'}`;
+  const second = (r) => r && r.second && h('p', { class: 'small muted', 'data-fix-second': '' }, 'Second opinion, Brettel et al. (1997): ',
+    r.second.after != null ? `${pl(r.second.before)} under the line before, ${r.second.after} after.` : `${pl(r.second.before)} under the line.`, ' The search itself uses Machado.');
   let body = null;
   if (res && !stale) {
     if (res.status === 'fixed' || res.status === 'partial') {
@@ -677,15 +680,16 @@ function fixRow(tier, i, s) {
           h('span', { class: 'small muted' }, `ΔE00 ${res.dE00.toFixed(1)} from the existing color (${distanceLabel(res.dE00).toLowerCase()}), hue ${res.hueShift > 0 ? '+' : ''}${res.hueShift}°`)),
         h('p', { class: 'small' }, res.status === 'fixed' ? `It keeps this color and its key role at least ΔE00 10 from the others under all three color-blind views (${n(res.before)} pair${n(res.before) === 1 ? '' : 's'} under the line before).`
           : `No color within 15° of hue clears every pair: moving one color cannot separate everything here. This one clears the most, ${n(res.before)} pair${n(res.before) === 1 ? '' : 's'} under the line before, ${n(res.after)} after. Still close: ${pairList(res.after).slice(0, 4).join('; ')}${n(res.after) > 4 ? '; …' : ''}.`),
+        second(res),
         h('div', { class: 'row' }, already ? h('span', { class: 'small muted' }, 'This is the proposal now.')
           : h('button', { type: 'button', class: 'btn outlined small', disabled: s.locked, onclick: () => {
             const d = PE.setProposal(S, tier, i, { hex: res.hex, origin: 'fix' }); if (d < 0) return; commit();
             say(`${res.hex.toUpperCase()} is now the proposal for ${label}. Choose Use proposal to put it in use.${d > 0 ? ` ${d} note${d === 1 ? '' : 's'} on the earlier proposal ${d === 1 ? 'was' : 'were'} dropped.` : ''}`);
           } }, s.proposal ? 'Make it the proposal (replaces the current one)' : 'Make it the proposal')));
     } else if (res.status === 'none') {
-      body = h('p', { class: 'small' }, `No color within 15° of hue does better than ${s.hex.toUpperCase()}. Still close: ${pairList(res.before).slice(0, 4).join('; ')}. A bigger change of hue is a design decision: try the lenses.`);
+      body = h('div', { class: 'stack-s' }, h('p', { class: 'small' }, `No color within 15° of hue does better than ${s.hex.toUpperCase()}. Still close: ${pairList(res.before).slice(0, 4).join('; ')}. A bigger change of hue is a design decision: try the lenses.`), second(res));
     } else if (res.status === 'clear') {
-      body = h('p', { class: 'small pass-text' }, 'Nothing to fix: this color and its key role stay at least ΔE00 10 from the others under all three color-blind views.');
+      body = h('div', { class: 'stack-s' }, h('p', { class: 'small pass-text' }, 'Nothing to fix: this color and its key role stay at least ΔE00 10 from the others under all three color-blind views.'), second(res));
     } else body = notice('warn', `The search did not finish: ${res.message || res.reason}`);
   }
   return h('div', { class: 'stack-s fix-row' },
@@ -821,22 +825,41 @@ function cvdFlagList(flags, lead, tail) {
   return h('div', { class: 'stack-s' }, h('span', null, h('b', null, `${lead}, ${flags.length} pairs. `), tail),
     h('ul', { class: 'cvd-list' }, ['protan', 'deutan', 'tritan'].map((t) => { const fs = flags.filter((f) => f.type === t); return fs.length > 0 && h('li', null, h('b', null, `${cap(t)}: `), fs.map(txt).join('; ')); })));
 }
+/** Which simulation the color-blind swatches show (D51). Page-only: not saved, and the flags never depend on it. */
+const cvdView = { model: 'machado', severity: 'full' };
+const NAMES_CVD = { protan: 'protanopia', deutan: 'deuteranopia', tritan: 'tritanopia' };
+/** Second opinion (D51): pairs where Brettel and Machado land on different sides of the ΔE00 10 line. */
+function cvdSecondNote(list) {
+  if (!list.length) return null;
+  return notice('', h('b', null, 'Models disagree: '), list.map((d) => `${d.a} and ${d.b} under ${NAMES_CVD[d.type]} (Machado ${d.machado.toFixed(1)}, Brettel ${d.brettel.toFixed(1)}; under the line for ${d.flaggedBy === 'brettel' ? 'Brettel' : 'Machado'} only)`).join('; '),
+    '. Machado decides the flag above; treat these as borderline and check them with a label, shape or position too.');
+}
 function cvdSection(pal) {
   const roles = ['primary', 'secondary', 'tertiary', ...pal.extended.map((e) => e.id), 'error'];
+  const sev = (PE.CVD_SEVERITIES.find((x) => x.id === cvdView.severity) || PE.CVD_SEVERITIES[0]).value;
+  const simOne = (hex, t) => (cvdView.model === 'brettel' ? PE.brettelHex(hex, t) : PE.simulateCvd(hex, t, sev));
   const modes = ['light', 'dark'].map((mode) => {
-    const sim = (r, t) => (t ? PE.simulateCvd(pal.schemes[mode][r], t) : pal.schemes[mode][r]);
+    const sim = (r, t) => (t ? simOne(pal.schemes[mode][r], t) : pal.schemes[mode][r]);
     const rows = roles.map((r) => [h('span', { class: 'mono' }, r), ...[null, 'protan', 'deutan', 'tritan'].map((t) => swatchBox(sim(r, t)))]);
     const flags = pal.checks[mode].cvd;
     const msg = flags.length
       ? notice('warn', cvdFlagList(flags, 'Collapse', 'Do not rely on these roles differing by color alone (WCAG 1.4.1).'))
       : notice('pass', `The ${roles.length === 4 ? 'four' : roles.length} key roles stay distinct under all three color-blind views.`);
-    return h('div', { class: 'stack-s' }, h('h4', null, mode), table(['Role', 'Normal', 'Protan', 'Deutan', 'Tritan'], rows), msg);
+    return h('div', { class: 'stack-s' }, h('h4', null, mode), table(['Role', 'Normal', 'Protan', 'Deutan', 'Tritan'], rows), msg, cvdSecondNote(pal.checks[mode].cvdSecond || []));
   });
   const brand = pal.extended.length > 0 && h('div', { class: 'stack-s' }, h('h4', null, 'Brand colors as entered'),
     pal.brandCvd.length ? notice('warn', cvdFlagList(pal.brandCvd, 'Close', 'Pair these with a label, shape or position, not color alone (WCAG 1.4.1).'))
-      : notice('pass', 'Every brand color stays distinct from the others under all three color-blind views.'));
-  return h('div', { class: 'sect stack' }, h('h3', null, 'Color-blind views (Machado et al. 2009, full severity)'),
-    h('p', { class: 'small muted' }, 'Roles whose simulated colors fall within ΔE00 10 of each other are flagged. The threshold is a convention.'), modes, brand);
+      : notice('pass', 'Every brand color stays distinct from the others under all three color-blind views.'), cvdSecondNote(pal.brandCvdSecond || []));
+  const viewName = cvdView.model === 'brettel' ? 'Brettel et al. 1997, full' : `Machado et al. 2009, ${(PE.CVD_SEVERITIES.find((x) => x.value === sev) || {}).label.toLowerCase()}`;
+  return h('div', { class: 'sect stack' }, h('h3', null, 'Color-blind views'),
+    h('p', { class: 'small muted' }, 'Roles whose simulated colors fall within ΔE00 10 of each other are flagged. The threshold is a convention. Flags always use Machado et al. (2009) at full severity, the worst case; Brettel et al. (1997) is a second opinion and adds a note where the two models disagree, never a flag.'),
+    h('div', { class: 'row', 'data-cvd-view': '' },
+      h('span', { class: 'small muted' }, 'Model'),
+      segmented([{ id: 'machado', label: 'Machado' }, { id: 'brettel', label: 'Brettel' }], cvdView.model, (id) => { cvdView.model = id; render(); say(`Swatches show the ${id === 'brettel' ? 'Brettel' : 'Machado'} simulation. Flags are unchanged.`); }, 'Swatch simulation model'),
+      h('span', { class: 'small muted' }, 'Severity'),
+      segmented(PE.CVD_SEVERITIES.map((x) => ({ id: x.id, label: x.label })), cvdView.model === 'brettel' ? 'full' : cvdView.severity, (id) => { cvdView.severity = id; render(); say(`Swatches show ${id} severity. Flags are unchanged.`); }, 'Swatch severity', null, cvdView.model === 'brettel')),
+    h('p', { class: 'small muted', 'data-cvd-view-note': '' }, `Swatches: ${viewName}. Brettel models full color blindness only, so its severity is fixed. Strong and mild are points on Machado's severity scale, a convention, not measured groups.`),
+    modes, brand);
 }
 function apcaSection(pal) {
   const light = pal.schemes.light;

@@ -81,6 +81,19 @@ async function resolveFailures(page) {
   await goto(page, 'checks');
   const tc = await panelText(page);
   check('Checks shows WCAG, color-blind, APCA (advisory), print and origin sections', ['Text pairs at AA', 'Color-blind views', 'APCA (advisory)', 'Print', 'Where each color came from'].every((x) => tc.includes(x)) && tc.includes('Warm, baked'));
+  check('D51: the color-blind section says flags use Machado at full severity and Brettel is a second opinion', /Flags always use Machado et al\. \(2009\) at full severity/.test(tc) && /Brettel et al\. \(1997\) is a second opinion/.test(tc));
+  {
+    const sw = () => page.$$eval('.sect:has(h3:text-is("Color-blind views")) table td:nth-child(3) .swatch, .sect:has(h3:text-is("Color-blind views")) table td:nth-child(3) [style*="background"]', (els) => els.map((e) => e.getAttribute('style')).join('|'));
+    const before = await sw();
+    const flagsBefore = await page.$$eval('.sect:has(h3:text-is("Color-blind views")) .notice', (n) => n.map((x) => x.textContent).filter((t) => !/Models disagree/.test(t)).join('|'));
+    await page.click('[aria-label="Swatch simulation model"] button:has-text("Brettel")');
+    const after = await sw();
+    check('D51: switching the swatches to Brettel changes them and disables severity', before !== after && await page.$eval('[aria-label="Swatch severity"] button', (b) => b.disabled) && /Swatches: Brettel et al\. 1997, full/.test(await page.textContent('[data-cvd-view-note]')), [before.slice(0, 80), after.slice(0, 80)]);
+    check('D51: the flags are the same whichever view is shown', flagsBefore === await page.$$eval('.sect:has(h3:text-is("Color-blind views")) .notice', (n) => n.map((x) => x.textContent).filter((t) => !/Models disagree/.test(t)).join('|')));
+    await page.click('[aria-label="Swatch simulation model"] button:has-text("Machado")'); await page.click('[aria-label="Swatch severity"] button:has-text("Mild")');
+    check('D51: Machado at mild severity is a different view from full', (await sw()) !== before && /Machado et al\. 2009, mild/.test(await page.textContent('[data-cvd-view-note]')));
+    await page.click('[aria-label="Swatch severity"] button:has-text("Full")');
+  }
   const apcaVer = JSON.parse(fs.readFileSync('node_modules/apca-w3/package.json', 'utf8')).version;
   check('the APCA section says which apca-w3 computed it, and that it is used for web content only', tc.includes(`apca-w3 ${apcaVer}`) && tc.includes('for web-content contrast only'), tc.slice(tc.indexOf('APCA (advisory)'), tc.indexOf('APCA (advisory)') + 400));
   await goto(page, 'export');
@@ -486,6 +499,7 @@ for (const scheme of ['light', 'dark']) for (const width of [375, 1100]) {
   await page.waitForSelector('#panel :text("Best found:"), #panel :text("Fix found:")', { timeout: 15000 });
   let ft = await panelText(page);
   check('D49: the result names the color, its distance and what is still close', /(Best|Fix) found: #[0-9A-F]{6}/.test(ft) && /ΔE00 \d+\.\d from the existing color/.test(ft) && (/Fix found/.test(ft) || /Still close: .*(protanopia|deuteranopia|tritanopia)/.test(ft)));
+  check('D51: the fix result gives a Brettel second-opinion count', /Second opinion, Brettel et al\. \(1997\): \d+ pairs? under the line before, \d+ after\. The search itself uses Machado\./.test(await page.textContent('[data-fix-second]')));
   check('D49: focus returns to the button and the result is announced', (await page.evaluate(() => document.activeElement.id)) === 'fix-secondary' && /(Best found|Fix found)/.test(await page.textContent('#live')));
   check('D49: nothing changes until it is made the proposal', !(await st(page)).supporting.secondary[0].proposal);
   await page.click('.slot:has(h3:text-is("Secondary 1")) button:has-text("Make it the proposal")');

@@ -205,3 +205,7 @@ Kwade committed pe-update68 as 5d0db1a. He had tried the D47 and D49 thresholds 
 ## 2026-12-08: Associations, not effects (pe-update70)
 
 A research pass on print, perception, psychology and interfaces (a claude.ai Doc, "Palette Engine — Research Expansion 2026-12") found nothing that moves a lexicon tier, and one wording gap: Jonauskaite & Mohr (2025) show the color-emotion literature measures associations, mostly in the abstract. Kwade chose to say so everywhere (D50): the word groups are renamed, the seed list and footer carry the point, and every export ends a descriptor color's evidence with the same note. The red-attractiveness and red-performance findings are recorded as excluded with their meta-analyses. Kwade also agreed the next two updates: a second color-blindness model (C52) and a client's own printer profile (C53, probe first).
+
+## 2026-12-08: A second color-blindness model (pe-update71)
+
+Brettel, Viénot & Mollon (1997) now runs beside Machado et al. (2009), built from DaltonLens-Python's numbers and checked against its output on 2,000 colors. A probe on 200 random palettes showed Brettel is the stricter model, especially for tritanopia, and no study found compares the two directly, so Kwade chose a second opinion (D51): Machado still decides every flag, and Brettel adds a note where they disagree. The Fernhill sample shows one such note in light mode (primary and error under protanopia: Machado 13.2, Brettel 4.8). The Checks swatches gained a model and severity switch for viewing only.
