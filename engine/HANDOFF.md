@@ -121,6 +121,8 @@ Start a new session for this. Read `TO-CONFIRM.md` first.
 
 ## Starting a new session
 
+**State on 2026-12-09 (pe-update75):** pe-update74 is committed as 4b59521. pe-update75 is docs only: the README covers D50 to D52 with three new limits, and three screenshots were retaken or added (`step-2-analyze.png`, `step-5-checks.png`, the new `step-2-client-profile.png`). Next: C49 (NVDA, on hold at Kwade's request) and C38 (UI/UX pass).
+
 **State on 2026-12-08 (pe-update74):** pe-update73 is committed as 0af8261. Kwade checked the whole client-profile round trip on the live page (add a profile, save the project, reopen it in another browser, the Markdown spec and the review PDF), so C53 is closed. Next: C49 (NVDA) and C38 (UI/UX pass); a real printer's profile, Safari and Firefox are still untested for D52.
 
 **State on 2026-12-08 (pe-update73):** pe-update72 is committed as d924314 (CI green; Kwade saw the refusals work on the live page, and the library was checked loading from GitHub Pages). pe-update73 finishes C53 (D52): the client's details are in the project state (`S.client`) and the project file is version 4 with the profile embedded; opening a file checks and opens it, or opens without it and says why; every export and the palette review carry the client's condition after the six, and a project without one exports byte-identically. The details pe-update72 kept apart (`pe.client.v1`) are carried into the project once. New suite `engine/test_client_export.mjs`; end to end 206 checks. Next: Kwade's live check of a whole round trip (C53), then C49 (NVDA) and C38.

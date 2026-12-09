@@ -15,7 +15,7 @@ phases. [`docs/02-how-it-was-made.md`](docs/02-how-it-was-made.md) says what tha
 
 ## What it does
 
-1. **Seed.** Enter a color (hex, `rgb()`, `oklch()`), or pick descriptor words (calm, trustworthy, bold…) and choose from 3–5 candidates.
+1. **Seed.** Enter a color (hex, `rgb()`, `oklch()`), or pick descriptor words (calm, trustworthy, bold…) and choose from 3–5 candidates, each worded as a color people associate with those words, not one that makes them feel something.
    Colors outside sRGB are flagged "P3 only" and mapped in, with the original kept. A saved project file can be opened from this step too, to carry on where you left off.
 2. **Analyze.** Screen values (sRGB, OKLCH, HCT, Lab D50); CMYK and total ink for six print conditions, grouped by region (North America: GRACoL 2013 coated, SWOP 2013, GRACoL 2013 uncoated; Europe: PSO Coated v3, PSO Uncoated v3, a FOGRA39 file);
    a print-gamut flag with the nearest printable color; a scorer that ranks spot colors the designer pastes in. A client's own printer profile (a CMYK `.icc` file) can be added as a seventh condition, converted in the page by LittleCMS; it is saved inside the project file and appears in every export and the palette review, named as the client's condition.
@@ -47,7 +47,11 @@ data). The step images are cropped to the top of each step.
 
 **2. Analyze.** Screen values, CMYK and total ink for six print conditions, a print-gamut flag with the nearest printable color, and a scorer for spot colors you paste in. With more than one color, every color is shown side by side first, with a color-blind check between them.
 
-![Analyze step: screen values, CMYK bars for GRACoL 2013 coated, and a table of all six print conditions with two flagged out of gamut](docs/images/step-2-analyze.png)
+![Analyze step: every color at a glance for the sample's three colors, then details for the primary with screen values, the six print condition buttons, an Add client profile button and CMYK bars for GRACoL 2013 coated](docs/images/step-2-analyze.png)
+
+If the client's printer has its own ICC profile, Add client profile checks the file and adds it as a seventh condition beside the six, named as the client's. Most profiles don't state an ink limit, so the page estimates one from the profile and shows it as an estimate, with a field for the figure the printer gives. In the image a published reference profile, GRACoL 2013 uncoated, stands in for a printer's own, and the page notes that it is the same file one of its tables comes from.
+
+![Print column of the Analyze step with a client profile added: a Client printer button named GRACoL2013UNC_CRPC3.icc, Replace and Remove buttons, the client's condition note, an empty field for the printer's ink limit with the estimate of about 280%, and CMYK bars with total ink 195% of about 280%](docs/images/step-2-client-profile.png)
 
 ![Analyze step with six colors: a table of every color with CMYK, print gamut, contrast on white and black, and which colors are close under color-blind views](docs/images/step-2-analyze-palette.png)
 
@@ -63,9 +67,9 @@ When a brand already has its colors, each one can carry a proposal: a lens pick,
 
 ![Palette and roles step: primary, secondary, tertiary and error roles as swatches with hex values and an Override control](docs/images/step-4-palette-and-roles.png)
 
-**5. Checks.** WCAG 2.2 decides pass or fail. Color-blind simulations and APCA sit beside it, as advice. When colors have proposals, the step opens by comparing the brand as entered with the proposals.
+**5. Checks.** WCAG 2.2 decides pass or fail. Color-blind simulations and APCA sit beside it, as advice. The simulations can be switched between two models (Machado, which makes every flag, and Brettel, a second opinion) and, for Machado, between full, strong and mild severity; the switch changes the view only. When colors have proposals, the step opens by comparing the brand as entered with the proposals.
 
-![Checks step: WCAG pair counts for light and dark, and color-blind simulations with a warning that some roles collapse](docs/images/step-5-checks.png)
+![Checks step: WCAG pair counts for light and dark, the Model switch (Machado or Brettel) and Severity switch (full, strong, mild) for the color-blind views, and simulations with a warning that some roles collapse](docs/images/step-5-checks.png)
 
 **6. Export.** A summary of exactly what will export, then six formats plus a project file, all from one model. With proposals, a palette review PDF comes first, for deciding with a client before the final files are made.
 
@@ -163,7 +167,9 @@ docs/          Documentation: goals, method, architecture, decisions, testing, r
 - Print values are lookup-table approximations of an ICC transform (agreeing with LittleCMS to ΔE00 0.15 at the 95th percentile and 0.99 in the worst case, on the printed color, across all six). They are brand values, not proofs.
 - **No Pantone data is bundled.** Spot matching works on Lab values you paste from a source you are licensed to use. Names are marked "(approx.)".
   Pantone is a trademark of its owner; this project is not affiliated with it.
-- The descriptor-to-color path rests on the weakest evidence in the tool. It narrows a search; it does not choose a color.
+- The descriptor-to-color path rests on the weakest evidence in the tool. The studies measured which colors people associate with words, mostly in the abstract, not what a color does to how people feel. It narrows a search; it does not choose a color.
+- A client's printer profile has been tested only with the six published reference profiles, in Chromium. No printer's own profile has been tried yet, and the ink-limit estimate is low confidence: a profile can limit ink in ways the estimate does not reach.
+- The two color-blindness models disagree on more than a third of the pairs either one flags, and no study found compares them directly. Machado makes every call; Brettel's note is a second opinion.
 - The Ou & Luo (2006) harmony score is advisory. Its equations match the printed paper, but the model was fitted on color patches on gray (R² 0.71), not brand contexts.
 - The `.ase` file carries no color profile and has not been tested in Adobe applications.
 - Accessibility is built in and partly tested, not certified. Automated checks cover contrast, names and focus in Chromium only, and one screen-reader

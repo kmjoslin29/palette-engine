@@ -221,3 +221,7 @@ Kwade committed pe-update72 as d924314; CI was green and the refusals worked on 
 ## 2026-12-08: Client profile checked live, C53 closed (pe-update74, docs only)
 
 Kwade committed pe-update73 as 0af8261 and tried the whole round trip on the live page: he added a reference profile, saved the project file, opened it in another browser and read the Markdown spec and the palette review PDF; everything showed as it should. C53 is closed. A real printer's profile, Safari and Firefox are still untested.
+
+## 2026-12-09: README and screenshots for D50 to D52 (pe-update75, docs only)
+
+Kwade committed pe-update74 as 4b59521. The README now says the word suggestions are associations (D50), that the Checks step can switch between the two color-blindness models and Machado's severities without changing a flag (D51), and how a client's printer profile is added and its ink limit estimated (D52), with three new limits: what the word studies measured, that the client profile has been tried only with reference profiles in Chromium, and that the two models disagree. `step-2-analyze.png` and `step-5-checks.png` were retaken from the page at 4b59521 and `step-2-client-profile.png` added; the rest were compared and are unchanged. No code or test changes.
