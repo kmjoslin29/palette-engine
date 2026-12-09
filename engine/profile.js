@@ -110,6 +110,21 @@ export function checkProfileFile(bytes) {
   return { ok: true, reason: null, info };
 }
 
+/** Bytes to base64, in chunks so a 14 MB profile does not overflow the argument list. */
+export function bytesToBase64(bytes) {
+  let s = ''; const CH = 0x8000;
+  for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+  return btoa(s);
+}
+/** Base64 to bytes; null when the text is not base64. */
+export function base64ToBytes(text) {
+  if (typeof text !== 'string' || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return null;
+  let bin; try { bin = atob(text); } catch (e) { return null; }
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 /** Round an ink total to the nearest 5%, the precision the estimate is shown at. */
 export const roundInk = (x) => Math.round(x / 5) * 5;
 

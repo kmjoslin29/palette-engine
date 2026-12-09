@@ -46,9 +46,10 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * Build the comparison. `printOf(hex)` is optional: given, it returns the print records keyed by profile id (as the export
- * model's printOf does), and the default profile's CMYK and gamut are included.
+ * model's printOf does), and the default profile's CMYK and gamut are included. `client` ({ id, short }, D52) adds the
+ * client's condition beside the default one: its CMYK and gamut per color, a gamut row, and a sentence when a color is outside it.
  */
-export function reviewModel(state, { printOf = null } = {}) {
+export function reviewModel(state, { printOf = null, client = null } = {}) {
   const slots = supportSlots(state);
   const labelOf = { primary: 'Primary', ...Object.fromEntries(slots.map((s) => [s.id, s.label])) };
   const harm = (s) => (s.index > 0 && s.stored.harmonize ? { harmonize: true } : {});
@@ -65,6 +66,10 @@ export function reviewModel(state, { printOf = null } = {}) {
   const printRec = (hex) => (printOf ? (printOf(hex) || {})[profile.id] || null : null);
   const gamutCount = (set) => (printOf ? Object.values(set).filter((hex) => { const p = printRec(hex); return p && !p.inGamut; }).length : null);
   sides.existing.gamut = gamutCount(sides.existing.set); sides.proposed.gamut = gamutCount(sides.proposed.set);
+  const cl = client && printOf ? client : null;
+  const clientRec = (hex) => (cl ? (printOf(hex) || {})[cl.id] || null : null);
+  const clientName = cl ? `${cl.short} (client)` : null;
+  if (cl) for (const k of ['existing', 'proposed']) sides[k].gamutClient = Object.values(sides[k].set).filter((hex) => { const p = clientRec(hex); return p && !p.inGamut; }).length;
 
   const colorStats = (hex, id, side) => {
     const s = sides[side]; const p = printRec(hex);
@@ -72,6 +77,7 @@ export function reviewModel(state, { printOf = null } = {}) {
     return {
       hex, oklch: okText(hex), vsWhite: Math.round(contrastRatio(hex, '#ffffff') * 100) / 100, vsBlack: Math.round(contrastRatio(hex, '#000000') * 100) / 100,
       print: p ? { profile: profile.short, cmyk: p.cmyk, inGamut: p.inGamut, printableNeighbor: p.printableNeighbor } : null,
+      ...(cl ? { printClient: (() => { const q = clientRec(hex); return q ? { profile: clientName, cmyk: q.cmyk, inGamut: q.inGamut, printableNeighbor: q.printableNeighbor } : null; })() } : {}),
       closest: closestOf(id, s.set),
       roleCollapse: { light: collapse('light'), dark: collapse('dark') },
       roles: Object.fromEntries(['light', 'dark'].map((mode) => [mode, slotRoleNames(...tierIndexOf(id)).map((r) => ({ role: r, hex: s.pal.schemes[mode][r] }))])),
@@ -87,14 +93,14 @@ export function reviewModel(state, { printOf = null } = {}) {
     return row;
   });
   const neutrals = neutralSlots(state).map((x) => ({ id: x.id, label: x.label, name: x.rec.name || '', hex: x.rec.hex }));
-  const totals = (k) => { const s = sides[k]; return { brandCvd: s.brandCvd.length, roleCvdLight: s.roleCvd.light.length, roleCvdDark: s.roleCvd.dark.length, wcag: s.wcag.light + s.wcag.dark, gamut: s.gamut }; };
+  const totals = (k) => { const s = sides[k]; return { brandCvd: s.brandCvd.length, roleCvdLight: s.roleCvd.light.length, roleCvdDark: s.roleCvd.dark.length, wcag: s.wcag.light + s.wcag.dark, gamut: s.gamut, ...(cl ? { gamutClient: s.gamutClient } : {}) }; };
   const strips = Object.fromEntries(['existing', 'proposed'].map((k) => {
     const items = [{ id: 'primary', label: 'Primary', short: 'P', hex: seed }, ...slots.map((s) => ({ id: s.id, label: s.label, short: shortOf(s.id), hex: sides[k].set[s.id], changed: k === 'proposed' && !!s.stored.proposal })),
       ...neutrals.map((n) => ({ id: n.id, label: n.label, short: `N${n.id.slice(7)}`, hex: n.hex, neutral: true }))];
     return [k, Object.fromEntries([['normal', items], ...CVD_TYPES.map((t) => [t, items.map((it) => ({ ...it, hex: simulateCvd(it.hex, t) }))])])];
   }));
   return {
-    name: state.name || 'Untitled palette', seed, profile: profile.short, labelOf,
+    name: state.name || 'Untitled palette', seed, profile: profile.short, ...(cl ? { clientProfile: clientName } : {}), labelOf,
     hasProposal: rows.some((r) => r.proposal), proposalCount: rows.filter((r) => r.proposal).length,
     rows, neutrals, totals: { existing: totals('existing'), proposed: totals('proposed') },
     pairs: { existing: { brand: sides.existing.brandCvd, roles: sides.existing.roleCvd }, proposed: { brand: sides.proposed.brandCvd, roles: sides.proposed.roleCvd } },
@@ -129,5 +135,8 @@ function sentencesFor(row, labelOf) {
   if (re || rp) out.push(`Its key role collapses into another key role in ${plural(re, 'pair')} across light and dark as entered, and in ${plural(rp, 'pair')} with the proposal.`);
   if (row.proposal.print && !row.proposal.print.inGamut) out.push(`The proposal is outside ${row.proposal.print.profile} print gamut; the nearest printable color is ${row.proposal.print.printableNeighbor.toUpperCase()}.`);
   if (row.existing.print && !row.existing.print.inGamut && row.proposal.print && row.proposal.print.inGamut) out.push(`The existing color is outside ${row.existing.print.profile} print gamut; the proposal is inside it.`);
+  const pc = row.proposal.printClient, ec = row.existing.printClient;
+  if (pc && !pc.inGamut) out.push(`The proposal is outside the ${pc.profile} print gamut; the nearest printable color there is ${pc.printableNeighbor.toUpperCase()}.`);
+  if (ec && !ec.inGamut && pc && pc.inGamut) out.push(`The existing color is outside the ${ec.profile} print gamut; the proposal is inside it.`);
   return out;
 }

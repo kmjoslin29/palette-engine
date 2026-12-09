@@ -1,10 +1,10 @@
 {
   "format": "palette-engine-project",
-  "version": 3,
+  "version": 4,
   "app": "Palette Engine",
   "savedAt": "2026-09-28T12:00:00.000Z",
   "state": {
-    "v": 3,
+    "v": 4,
     "step": "export",
     "name": "Fernhill Bakery",
     "path": "known",
@@ -75,6 +75,7 @@
     "spot": {
       "text": "Sample Terracotta C, 46.5, 40.2, 42.8\nSample Terracotta U, 49.0, 37.5, 38.0\nSample Rust C, 44.0, 42.0, 45.5\nSample Rust U, 47.5, 38.5, 40.0\nSample Teal C, 50.2, -22.0, -28.5\nSample Teal U, 52.0, -20.0, -24.0",
       "illum": "D50"
-    }
+    },
+    "client": null
   }
 }

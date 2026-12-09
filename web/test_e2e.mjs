@@ -362,7 +362,7 @@ async function resolveFailures(page) {
   const { ctx, page, errors } = await openApp(browser, site.url, { state: v1 });
   await page.waitForSelector('#panel-title');
   const s = await st(page);
-  check('a version 1 state in browser storage is restored, migrated to lists', s.v === 3 && s.seed.hex === v1.seed.hex && s.supporting.secondary.length === 1 && s.supporting.secondary[0].hex === v1.supporting.secondary.hex && /Restored/.test(await page.textContent('#savestate')));
+  check('a version 1 state in browser storage is restored, migrated to lists', s.v === 4 && s.seed.hex === v1.seed.hex && s.supporting.secondary.length === 1 && s.supporting.secondary[0].hex === v1.supporting.secondary.hex && /Restored/.test(await page.textContent('#savestate')), JSON.stringify([(await st(page)).seed?.hex, (await st(page)).client, await page.textContent('#savestate')]));
   check('version 1 restore: zero console errors', errors.length === 0, errors.join(' | '));
   await ctx.close();
 }
@@ -513,6 +513,16 @@ for (const scheme of ['light', 'dark']) for (const width of [375, 1100]) {
   check('D47: no page errors in the neutral flow', errors.length === 0, errors.join(' | '));
   await ctx.close();
 }
+// ---- D52: details kept by pe-update72 (apart from the project) are carried into the project once -------------------------------
+{
+  const legacy = { sha256: 'a'.repeat(64), name: 'Old press', fileName: 'old.icc', size: 1000, statedLimit: null, selected: true };
+  const { ctx, page, errors } = await openApp(browser, site.url, { state: { ...PE.defaultState(), seed: { hex: '#336699', origin: 'manual', tier: null, rationale: '', locked: false } }, step: 'analyze', init: `try { localStorage.setItem('pe.client.v1', ${JSON.stringify(JSON.stringify(legacy))}); } catch (e) {}` });
+  await page.waitForFunction(() => /Client profile not restored|Add client profile/.test(document.querySelector('#panel').textContent));
+  await page.waitForTimeout(300);
+  const t = await panelText(page);
+  check('D52: pe-update72 details are read once: the old key is removed, and a profile this browser no longer has is set aside with a reason', !(await page.evaluate(() => localStorage.getItem('pe.client.v1'))) && /Client profile not restored\./.test(t) && /Old press/.test(t) && (await st(page)).client === null && errors.length === 0, errors.join(' | ') + t.slice(0, 200));
+  await ctx.close();
+}
 // ---- D52: a client's own printer profile ----------------------------------------------------------------------------------
 // The refusals run on made-up files. The rest needs GRACoL2013_CRPC6.icc in profiles/ (or PE_ICC_DIR); without it those checks are skipped.
 {
@@ -545,7 +555,8 @@ for (const scheme of ['light', 'dark']) for (const width of [375, 1100]) {
     const grac = await page.$$eval('#panel tbody tr', (rs) => rs.map((r) => [...r.cells].map((c) => c.textContent.trim()).join('|')).filter((x) => /^GRACoL 2013 coated\|/.test(x)));
     check('D52: the table gains a client row; #1F5FA8 is 90/61/0/0 there and in the GRACoL row', row.length === 1 && /^GRACoL2013_CRPC6\.icc \(client\)\|Client's printer\|90\|61\|0\|0\|\d+ \/ about 320%/.test(row[0]) && /\|90\|61\|0\|0\|/.test(grac[0]), [row, grac]);
     check('D52: the library was fetched once each (lcms.js, lcms.wasm)', lib.length === 2 && lib.some((u) => u.endsWith('lcms.js')) && lib.some((u) => u.endsWith('lcms.wasm')), lib.join());
-    check('D52: the project state is unchanged (the client profile is not in the project yet)', (await st(page)).profile === 'gracol2013_crpc6' && !JSON.stringify(await st(page)).includes('client'));
+    await page.waitForTimeout(500); // the browser save is debounced by 400 ms
+    { const cs = (await st(page)).client; check('D52 (pe-update73): the project names the profile, without its bytes, and keeps its own built-in choice', (await st(page)).profile === 'gracol2013_crpc6' && cs && cs.name === 'GRACoL2013_CRPC6.icc' && cs.size === 3462308 && /^[0-9a-f]{64}$/.test(cs.sha256) && cs.selected === true && !('data' in cs) && (await page.evaluate(() => localStorage.getItem('pe.state.v1').length)) < 200000); }
     await page.fill('#client-limit', '300'); await page.press('#client-limit', 'Enter'); await page.waitForTimeout(150);
     t = await panelText(page);
     check('D52: a stated limit replaces the estimate', /of a 300% limit, as the printer states/.test(t) && /\d+ \/ 300%/.test(t) && /Ink limit set to 300%/.test(await page.textContent('#live')));
@@ -563,16 +574,48 @@ for (const scheme of ['light', 'dark']) for (const width of [375, 1100]) {
     await page.click('#client-remove'); await page.waitForTimeout(200);
     check('D52: Remove takes the profile away, announces it and puts focus on Add', (await page.$$('[aria-label="Client printer"]')).length === 0 && !/\(client\)/.test(await panelText(page)) && /removed/.test(await page.textContent('#live')) && (await page.evaluate(() => document.activeElement.id)) === 'client-add');
     await page.reload(); await page.waitForFunction(() => document.querySelector('#panel-title')); await goto(page, 'analyze'); await page.waitForTimeout(300);
-    check('D52: after Remove and a reload nothing is restored', (await page.$$('[aria-label="Client printer"]')).length === 0 && !(await page.evaluate(() => localStorage.getItem('pe.client.v1'))));
+    check('D52: after Remove and a reload nothing is restored', (await page.$$('[aria-label="Client printer"]')).length === 0 && (await st(page)).client === null);
     await page.setInputFiles('#client-file', icc); await page.waitForSelector('[aria-label="Client printer"] button[aria-pressed="true"]', { timeout: 30000 });
     const audit = await contrastAudit(page);
-    await page.evaluate(() => { const m = JSON.parse(localStorage.getItem('pe.client.v1')); localStorage.setItem('pe.client.v1', JSON.stringify({ ...m, statedLimit: '<b>9999</b>', selected: 'yes', name: '<img src=x onerror=alert(1)>' })); });
-    await page.reload(); await page.waitForFunction(() => document.querySelector('#panel-title')); await goto(page, 'analyze');
-    await page.waitForSelector('[aria-label="Client printer"] button', { timeout: 30000 });
-    await page.waitForFunction(() => !document.querySelector('#panel').textContent.includes('Loading print data'));
-    const th = await panelText(page);
-    check('D52: tampered saved details are read as untrusted: the limit falls back to the estimate, "yes" is not a selection, the name comes from the file', /GRACoL2013_CRPC6\.icc \(client\)Client's printer[\d]+\d+ \/ about 320%/.test(th) && !/9999/.test(th) && (await page.$$eval('[aria-label="Client printer"] button[aria-pressed="true"]', (b) => b.length)) === 0 && (await page.textContent('[aria-label="Client printer"] button')) === 'GRACoL2013_CRPC6.icc' && (await page.$$('#panel img')).length === 0, JSON.stringify([th.match(/\(client\)[^%]*%/g), await page.$$eval('[aria-label="Client printer"] button[aria-pressed="true"]', (b) => b.length), await page.textContent('[aria-label="Client printer"] button'), (await page.$$('#panel img')).length]));
+    await page.waitForTimeout(500); // let the debounced save land first, or the page would write over the tampered copy as it unloads
+    await page.evaluate(() => { const o = JSON.parse(localStorage.getItem('pe.state.v1')); o.client = { ...o.client, statedLimit: '<b>9999</b>', name: '<img src=x onerror=alert(1)>' }; localStorage.setItem('pe.state.v1', JSON.stringify(o)); });
+    await page.reload(); await page.waitForFunction(() => document.querySelector('#panel-title')); await goto(page, 'analyze'); await page.waitForTimeout(300);
+    check('D52: tampered client details in browser storage are refused: the work stays, the profile is set aside, nothing is rendered as markup', (await st(page)).seed?.hex === '#1f5fa8' && (await st(page)).client === null && (await page.$$('[aria-label="Client printer"]')).length === 0 && (await page.$$('#panel img')).length === 0 && /Restored/.test(await page.textContent('#savestate')), JSON.stringify([(await st(page)).seed?.hex, (await st(page)).client, await page.textContent('#savestate')]));
     check('D52: the client controls pass the contrast audit', audit.count > 0 && audit.fail.length === 0, JSON.stringify(audit.fail.slice(0, 3)));
+    // pe-update73: the profile travels in the project file and reaches every export.
+    await page.setInputFiles('#client-file', icc); await page.waitForSelector('[aria-label="Client printer"] button[aria-pressed="true"]', { timeout: 30000 });
+    await page.fill('#client-limit', '300'); await page.press('#client-limit', 'Enter'); await page.waitForTimeout(150);
+    await goto(page, 'export');
+    check('D52: the ASE note says the client\'s condition has its own group', /the client's condition \(GRACoL2013_CRPC6\.icc\) has its own group/.test(await panelText(page)));
+    const proj = await download(page, '#exp-project');
+    const pj = JSON.parse(proj.bytes.toString('utf8'));
+    check('D52: the saved project file is version 4 and embeds the profile, byte for byte', pj.version === 4 && pj.state.client.statedLimit === 300 && pj.clientProfile.size === 3462308 && Buffer.compare(Buffer.from(pj.clientProfile.data, 'base64'), fs.readFileSync(icc)) === 0);
+    const all = await download(page, '#exp-all'); const z = readZip(all.bytes); const zn = Object.keys(z);
+    const md = z[zn.find((n) => n.endsWith('.md'))].toString('utf8');
+    const css = z[zn.find((n) => n.endsWith('.css'))].toString('utf8');
+    const tok = z[zn.find((n) => n.endsWith('design-tokens.json'))].toString('utf8');
+    check('D52: every export in Download all names the client\'s condition, with the printer\'s 300%', /GRACoL2013\\?_CRPC6\.icc \(client's condition\)/.test(md) && /of 300%/.test(md) && /client's condition/.test(css) && /"condition": "client"/.test(tok) && PE.parseProject(z[zn.find((n) => n.endsWith('.palette-project.json'))].toString('utf8')).clientBytes?.length === 3462308, JSON.stringify([/GRACoL2013_CRPC6\.icc \(client's condition\)/.test(md), /of 300%/.test(md), /client's condition/.test(css), /"condition": "client"/.test(tok), zn]));
+    // A fresh browser (no IndexedDB, no storage): opening the project file brings the profile back from the file.
+    const fresh = await openApp(browser, site.url);
+    const pf = `${fileURLToPath(new URL('../tmp/', import.meta.url))}d52-project.palette-project.json`; fs.mkdirSync(path.dirname(pf), { recursive: true }); fs.writeFileSync(pf, proj.bytes);
+    await fresh.page.setInputFiles('#project-file', pf); await fresh.page.waitForSelector('text=Opened.');
+    await goto(fresh.page, 'analyze'); await fresh.page.waitForSelector('[aria-label="Client printer"] button[aria-pressed="true"]', { timeout: 30000 });
+    const ft = await panelText(fresh.page);
+    check('D52: in a fresh browser, opening the project file restores the client\'s condition, selected, with its stated limit', /Client's condition\. GRACoL2013_CRPC6\.icc/.test(ft) && /of a 300% limit, as the printer states/.test(ft));
+    await fresh.page.reload(); await fresh.page.waitForFunction(() => document.querySelector('#panel-title')); await fresh.page.waitForSelector('[aria-label="Client printer"] button[aria-pressed="true"]', { timeout: 30000 });
+    check('D52: the opened profile is kept in that browser too, so a reload keeps it', (await st(fresh.page)).client?.name === 'GRACoL2013_CRPC6.icc');
+    // A file whose embedded profile was changed opens without it, and says why.
+    const bad = JSON.parse(proj.bytes.toString('utf8')); const raw = Buffer.from(bad.clientProfile.data, 'base64'); raw[raw.length - 5000] ^= 0x55; bad.clientProfile.data = raw.toString('base64');
+    const bf = pf.replace('d52-project', 'd52-bent'); fs.writeFileSync(bf, JSON.stringify(bad));
+    await goto(fresh.page, 'seed'); await fresh.page.click('#open-project'); await fresh.page.click('#open-confirm').catch(() => {});
+    await fresh.page.setInputFiles('#project-file', bf); await fresh.page.waitForSelector('text=Opened.');
+    const bt = await panelText(fresh.page);
+    check('D52: a project file with a changed profile opens without it and says why', (await st(fresh.page)).client === null && /could not be opened, so the project opened without it/.test(bt) && /(Profile ID|SHA-256)/.test(bt), bt.slice(0, 400));
+    // A project without a client drops the one that was loaded; New project does too.
+    await page.click('#reset'); await page.click('#reset'); await page.waitForTimeout(200);
+    check('D52: New project clears the client profile', (await st(page)).client === null && (await page.evaluate(async () => new Promise((res) => { const r = indexedDB.open('pe-client', 1); r.onsuccess = () => { const q = r.result.transaction('profiles').objectStore('profiles').count(); q.onsuccess = () => res(q.result); }; }))) === 0);
+    check('D52: the fresh browser had no page errors', fresh.errors.length === 0, fresh.errors.join(' | '));
+    await fresh.ctx.close();
   }
   check('D52: no page errors, console errors or failed requests', errors.length === 0, errors.join(' | '));
   await ctx.close();

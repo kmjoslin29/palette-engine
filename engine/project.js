@@ -4,6 +4,7 @@
 
 import { LENSES } from './harmony.js';
 import { ALL_ROLES, MAX_PER_TIER, extRoles } from './palette.js';
+import { MAX_PROFILE_BYTES, base64ToBytes, bytesToBase64, parseStatedLimit } from './profile.js';
 
 /** Where each print condition is normally specified. Grouping only; it changes no number. */
 export const PRINT_REGIONS = [
@@ -32,18 +33,22 @@ export const PRINT_PROFILES = [
 export const TIERS = ['speculative', 'low confidence', 'supported but contested', 'well-established'];
 export const STEP_IDS = ['seed', 'analyze', 'support', 'palette', 'checks', 'export'];
 export const FILTER_KEYS = ['textOnWhite', 'textOnBlack', 'uiOnWhite', 'noCvd'];
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;
 /**
  * Versions this tool can open. Version 1 held one secondary and one tertiary; it is migrated on load (D44).
  * Version 2 had no proposals and no brand neutrals; every color in it is an existing color, so it opens unchanged (D47).
+ * Version 3 had no client printer profile; it opens unchanged (D52).
  */
-export const READABLE_VERSIONS = [1, 2, 3];
+export const READABLE_VERSIONS = [1, 2, 3, 4];
 /** Brand neutrals kept beside the supporting colors (D47). They are brand swatches, not role palettes. */
 export const MAX_NEUTRALS = 3;
 export const SUPPORT_TIERS = ['secondary', 'tertiary'];
 export const PATHS = ['known', 'words', 'palette'];
 export const PROJECT_FORMAT = 'palette-engine-project';
+/** The project itself (everything but an embedded client profile) stays under this. */
 export const MAX_PROJECT_BYTES = 2 * 1024 * 1024;
+/** A whole project file: the project plus a client profile as base64 (4 characters per 3 bytes) and room for its wrapper. */
+export const MAX_PROJECT_FILE_BYTES = MAX_PROJECT_BYTES + Math.ceil(MAX_PROFILE_BYTES / 3) * 4 + 4096;
 
 export function defaultState() {
   return {
@@ -51,6 +56,8 @@ export function defaultState() {
     profile: PRINT_PROFILES[0].id, lens: 'complementary', offsets: {}, filters: {}, supporting: { secondary: [], tertiary: [] }, neutrals: [],
     paletteInput: { primary: '', secondary: [''], tertiary: [''] }, focus: 'primary', target: 'secondary',
     overrides: { light: {}, dark: {} }, accepted: {}, scheme: 'light', spot: { text: '', illum: 'D50' }, seedError: '',
+    // The client printer profile (D52): its details only. The file itself is embedded in the project file and kept in the browser's IndexedDB.
+    client: null,
   };
 }
 
@@ -252,7 +259,7 @@ export function validateState(raw) {
       out.offset = r.offset == null ? null : num(`${path}.offset`, r.offset, 360);
       if (r.harmonize !== undefined) out.harmonize = bool(`${path}.harmonize`, r.harmonize);
       if (r.proposal !== undefined && r.proposal !== null) {
-        if (fromV1 || raw.v === 2) err(`${path}.proposal`, 'proposals need a version 3 project');
+        if (fromV1 || raw.v === 2) err(`${path}.proposal`, 'proposals need a version 3 or later project');
         else if (r.origin !== 'manual') err(`${path}.proposal`, 'only an existing (manual) color can hold a proposal');
         else if (!isObj(r.proposal)) err(`${path}.proposal`, 'must be a color record');
         else {
@@ -311,7 +318,7 @@ export function validateState(raw) {
   }
   s.neutrals = [];
   if (raw.neutrals !== undefined) {
-    if (raw.v !== 3) err('neutrals', 'brand neutrals need a version 3 project');
+    if (raw.v < 3) err('neutrals', 'brand neutrals need a version 3 or later project');
     else if (!Array.isArray(raw.neutrals)) err('neutrals', `must be a list of up to ${MAX_NEUTRALS} colors`);
     else if (raw.neutrals.length > MAX_NEUTRALS) err('neutrals', `holds ${raw.neutrals.length} colors; the most is ${MAX_NEUTRALS}`);
     else raw.neutrals.forEach((x, i) => {
@@ -374,6 +381,19 @@ export function validateState(raw) {
   if (raw.spot !== undefined) {
     if (!isObj(raw.spot)) err('spot', 'must be an object'); else s.spot = { text: str('spot.text', raw.spot.text, 50000), illum: oneOf('spot.illum', raw.spot.illum, ['D50', 'D65'], 'D50') };
   }
+  s.client = null;
+  if (raw.client !== undefined && raw.client !== null) {
+    const c = raw.client;
+    if (raw.v < 4) err('client', 'a client printer profile needs a version 4 project');
+    else if (!isObj(c)) err('client', 'must be an object');
+    else {
+      const sha = typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256) ? c.sha256 : (err('client.sha256', 'must be a SHA-256 in lowercase hex'), null);
+      const size = Number.isInteger(c.size) && c.size > 0 && c.size <= MAX_PROFILE_BYTES ? c.size : (err('client.size', `must be a whole number of bytes up to ${MAX_PROFILE_BYTES}`), 0);
+      let stated = null;
+      if (c.statedLimit != null) { const r = Number.isInteger(c.statedLimit) ? parseStatedLimit(String(c.statedLimit)) : { ok: false }; if (r.ok) stated = r.value; else err('client.statedLimit', 'must be a whole percent from 100 to 400, or null'); }
+      s.client = { name: str('client.name', c.name, 80), fileName: str('client.fileName', c.fileName, 200), size, sha256: sha, statedLimit: stated, selected: bool('client.selected', c.selected) };
+    }
+  }
   if (!s.seed && hasSupporting(s)) err('seed', 'supporting colors need a seed');
   if (fromV1) warnings.push('This project was saved by an earlier version (one secondary and one tertiary). It opens unchanged and is saved in the new format from now on.');
   s.v = STATE_VERSION;
@@ -382,17 +402,29 @@ export function validateState(raw) {
   return { ok: errors.length === 0, state: errors.length ? null : s, errors, warnings };
 }
 
-/** Project file text. `now` is an ISO timestamp (injected so output is reproducible in tests). */
-export function serializeProject(state, { now = new Date().toISOString() } = {}) {
+/**
+ * Project file text. `now` is an ISO timestamp (injected so output is reproducible in tests). `clientBytes` is the client
+ * profile's file (D52): it is embedded as base64 beside the state when the state names a client profile. Without the bytes
+ * the client is left out, so a file never names a profile it cannot carry.
+ */
+export function serializeProject(state, { now = new Date().toISOString(), clientBytes = null } = {}) {
   const { seedError, ...rest } = state; // transient
-  return JSON.stringify({ format: PROJECT_FORMAT, version: STATE_VERSION, app: 'Palette Engine', savedAt: now, state: rest }, null, 2) + '\n';
+  const embed = rest.client && clientBytes && clientBytes.length === rest.client.size;
+  if (rest.client && !embed) rest.client = null;
+  const out = { format: PROJECT_FORMAT, version: STATE_VERSION, app: 'Palette Engine', savedAt: now, state: rest };
+  if (embed) out.clientProfile = { sha256: rest.client.sha256, size: clientBytes.length, encoding: 'base64', data: bytesToBase64(clientBytes) };
+  return JSON.stringify(out, null, 2) + '\n';
 }
 
-/** Parse a project file's text. Returns { ok, state, errors, warnings, savedAt }. */
+/**
+ * Parse a project file's text. Returns { ok, state, errors, warnings, savedAt, clientBytes }. clientBytes is the embedded
+ * client profile (D52), checked here for size and base64 only: the caller checks its SHA-256 and opens it with LittleCMS.
+ * A state naming a profile the file does not carry opens without it, with a warning.
+ */
 export function parseProject(text) {
-  const fail = (msg) => ({ ok: false, state: null, errors: [msg], warnings: [], savedAt: null });
+  const fail = (msg) => ({ ok: false, state: null, errors: [msg], warnings: [], savedAt: null, clientBytes: null });
   if (typeof text !== 'string') return fail('The file could not be read as text.');
-  if (text.length > MAX_PROJECT_BYTES) return fail('The file is too large to be a Palette Engine project.');
+  if (text.length > MAX_PROJECT_FILE_BYTES) return fail('The file is too large to be a Palette Engine project.');
   let obj;
   try { obj = JSON.parse(text.replace(/^﻿/, '')); } catch (e) { return fail('The file is not valid JSON.'); }
   if (!isObj(obj)) return fail('The file is not a Palette Engine project.');
@@ -402,6 +434,14 @@ export function parseProject(text) {
     if (!READABLE_VERSIONS.includes(obj.version)) return fail(`Unsupported project file version ${JSON.stringify(obj.version)}.`);
     stateRaw = obj.state; savedAt = typeof obj.savedAt === 'string' ? obj.savedAt.slice(0, 40) : null;
   } else if (obj.v === undefined) return fail('The file is not a Palette Engine project.');
+  if (text.length > MAX_PROJECT_BYTES && obj.clientProfile === undefined) return fail('The file is too large to be a Palette Engine project.');
   const r = validateState(stateRaw);
-  return { ...r, savedAt };
+  let clientBytes = null;
+  if (r.ok && r.state.client) {
+    const c = r.state.client, cp = obj.clientProfile;
+    const bytes = isObj(cp) && cp.encoding === 'base64' && cp.sha256 === c.sha256 ? base64ToBytes(cp.data) : null;
+    if (bytes && bytes.length === c.size) clientBytes = bytes;
+    else { r.warnings.push(`The client printer profile ${c.name ? `"${c.name}" ` : ''}was not in the file or could not be read, so the project opened without it.`); r.state.client = null; }
+  } else if (obj.clientProfile !== undefined) r.warnings.push('The file carries a client printer profile that the project does not name, so it was ignored.');
+  return { ...r, savedAt, clientBytes };
 }

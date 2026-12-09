@@ -4,7 +4,7 @@
 
 import { TONES, rolesOf } from '../palette.js';
 import { oklch, roundOklch } from '../color.js';
-import { assertExportable, oklchText, pairLabel, shortCite, tacText, byRegion } from './model.js';
+import { assertExportable, oklchText, pairLabel, shortCite, tacText, byRegion, clientNote } from './model.js';
 
 /** Escape text for inline Markdown. Line-start block markers are escaped too. */
 export function mdEscape(text) {
@@ -133,7 +133,8 @@ export function markdownSpec(model) {
 
   L.push('## Method and limits', '');
   L.push(`- Screen: sRGB is canonical. A color beyond sRGB is flagged "P3 only" and mapped in by reducing OKLCH chroma; the original is kept.`);
-  L.push(`- Print: values come from lookup tables built with LittleCMS from the ${c0.profiles.map((p) => mdEscape(p.label)).join(', ')} profiles (${c0.intent}). They agree with LittleCMS to ΔE00 0.15 (95th percentile) and 0.99 (worst case) across all six. Swatches are approximations, not proofs. ${c0.gamut}.`);
+  L.push(`- Print: values come from lookup tables built with LittleCMS from the ${c0.profiles.filter((p) => !p.client).map((p) => mdEscape(p.label)).join(', ')} profiles (${c0.intent}). They agree with LittleCMS to ΔE00 0.15 (95th percentile) and 0.99 (worst case) across all six. Swatches are approximations, not proofs. ${c0.gamut}.`);
+  if (c0.client) L.push(`- Client's condition: ${mdEscape(clientNote(model))}`);
   L.push(`- Spot: ${mdEscape(model.spotDataset.source)}. ${model.spotDataset.entries} entr${model.spotDataset.entries === 1 ? 'y' : 'ies'} scored by ΔE2000 in Lab D50, Coated and Uncoated separately. Names carry "(approx.)" and none has been checked against a physical guide.`);
   L.push(`- Accessibility: ${c0.wcag}. ${c0.apca}. Color-blind views use ${c0.cvd}.`);
   L.push('- Evidence tiers: well-established (standards and measurement science), supported but contested (peer-reviewed effects that depend on context), low confidence (weak evidence or an engineering choice), speculative (convention).');

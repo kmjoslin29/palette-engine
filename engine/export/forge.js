@@ -18,7 +18,7 @@ const compactPrint = (pr) => (pr ? Object.fromEntries(Object.entries(pr).map(([i
 function rootExtension(model) {
   return {
     generator: `${model.generator.name} (phase ${model.generator.phase})`, date: model.date, name: model.name,
-    conditions: { intent: model.conditions.intent, profiles: model.conditions.profiles.map((p) => ({ id: p.id, label: p.label, region: p.region, tacLimit: p.tacLimit, profileSha256: p.sha256 })), printAvailable: model.conditions.printAvailable, roleModel: model.conditions.roleModel, wheel: model.conditions.wheel },
+    conditions: { intent: model.conditions.intent, profiles: model.conditions.profiles.map((p) => ({ id: p.id, label: p.label, region: p.region, tacLimit: p.tacLimit, ...(p.client ? { limitEstimated: p.limitEstimated, condition: 'client', profileName: p.short, conversion: 'direct (LittleCMS 2.16), not a lookup table' } : {}), profileSha256: p.sha256 })), printAvailable: model.conditions.printAvailable, roleModel: model.conditions.roleModel, wheel: model.conditions.wheel },
     statements: ['Print swatches are lookup-table approximations, not proofs.', 'Spot names are approximate and come from values the designer pasted; verify against a current physical guide under D50 light.'],
     acceptedFailures: model.accepted.map((f) => ({ mode: f.mode, pair: pairLabel(f), ratio: f.ratio, required: f.required, note: f.note })),
     earlierAcceptedNotes: model.acceptedStale.map((f) => ({ mode: f.mode, pair: pairLabel(f), note: f.note })),

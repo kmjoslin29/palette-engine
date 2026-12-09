@@ -48,7 +48,7 @@ const defaults = () => PE.defaultState();
 let S = defaults();
 let saveNote = 'Not saved yet';
 function loadState() {
-  try { const raw = localStorage.getItem(STORE_KEY); if (raw) { const r = PE.validateState(JSON.parse(raw)); if (r.ok) { S = r.state; saveNote = 'Restored from this browser'; } else saveNote = 'Saved work in this browser could not be read and was ignored'; } }
+  try { const raw = localStorage.getItem(STORE_KEY); if (raw) { const obj = JSON.parse(raw); let r = PE.validateState(obj); if (!r.ok && obj && obj.client) r = PE.validateState({ ...obj, client: null }); if (r.ok) { S = r.state; saveNote = 'Restored from this browser'; } else saveNote = 'Saved work in this browser could not be read and was ignored'; } }
   catch (e) { saveNote = 'Browser storage unavailable: work is not saved'; }
 }
 let saveTimer = null;
@@ -83,11 +83,11 @@ async function loadLuts() {
 
 // --- client printer profile (D52) ------------------------------------------------------------------------------------
 // A client's own ICC output profile as a seventh print condition, converted here by LittleCMS (vendor/lcms-wasm, MIT). The library
-// is fetched only when a profile is added (or one saved in this browser is restored). The profile file is kept in IndexedDB (too large
-// for localStorage); localStorage keeps its name, size, SHA-256, the stated ink limit and whether it is the selected condition.
-// Until project files carry it (pe-update73), the profile belongs to this browser, not to the project, and is not in any export.
-const CLIENT_KEY = 'pe.client.v1';
-const CL = { meta: null, cond: null, status: 'none', error: null, limitError: null, storeNote: null, busy: false }; // error: { title, text }
+// is fetched only when a profile is added, opened from a project file, or restored. The profile belongs to the project: its details
+// are S.client (saved with the rest of the state) and its file is embedded in the project file (version 4). In this browser the file
+// is kept in IndexedDB, because it is too large for localStorage.
+const LEGACY_CLIENT_KEY = 'pe.client.v1'; // pe-update72 kept the details here, apart from the project
+const CL = { cond: null, bytes: null, status: 'none', error: null, limitError: null, storeNote: null, busy: false }; // error: { title, text }
 let lcmsP = null;
 function loadLcms() {
   if (!lcmsP) {
@@ -112,13 +112,14 @@ async function idbDo(mode, fn) {
 const idbPutProfile = (sha, bytes) => idbDo('readwrite', (st) => { st.clear(); st.put(bytes, sha); });
 const idbGetProfile = (sha) => idbDo('readonly', (st) => st.get(sha));
 const idbClearProfiles = () => idbDo('readwrite', (st) => { st.clear(); });
-function saveClientMeta() { try { if (CL.meta) localStorage.setItem(CLIENT_KEY, JSON.stringify(CL.meta)); else localStorage.removeItem(CLIENT_KEY); } catch (e) { /* storage unavailable: the profile lasts until the page closes */ } }
 /** The print condition shown on Analyze and Checks: the client's when it is loaded and chosen, else the project's built-in one. */
-const selId = () => (CL.cond && CL.meta && CL.meta.selected ? PE.CLIENT_ID : S.profile);
+const selId = () => (CL.cond && S.client && S.client.selected ? PE.CLIENT_ID : S.profile);
 /** The tables plus the client condition, when one is loaded. */
 const printLuts = () => (CL.cond ? { ...(lutStatus === 'ready' ? luts : {}), [PE.CLIENT_ID]: CL.cond } : (lutStatus === 'ready' ? luts : {}));
 const selReady = () => (selId() === PE.CLIENT_ID ? !!CL.cond : lutStatus === 'ready');
 const selName = () => (selId() === PE.CLIENT_ID ? `${CL.cond.label} (client)` : (PROFILES.find((x) => x.id === S.profile) || PROFILES[0]).short);
+/** Close the loaded condition, if any (its library memory is freed). */
+function dropClient() { if (CL.cond) CL.cond.close(); CL.cond = null; CL.bytes = null; CL.status = 'none'; CL.limitError = null; CL.storeNote = null; }
 async function openClientBytes(bytes, fileName, statedLimit) {
   const lcms = await loadLcms();
   const sha256 = await PE.sha256Hex(bytes);
@@ -127,11 +128,16 @@ async function openClientBytes(bytes, fileName, statedLimit) {
   if (r.fatal) lcmsP = null;
   return { r, sha256 };
 }
+async function keepBytes(sha, bytes) {
+  try { await idbPutProfile(sha, bytes); CL.storeNote = null; }
+  catch (e) { CL.storeNote = 'This browser could not keep the file, so after a reload the profile comes back only from the project file. Save the project file to keep it.'; }
+}
 async function addClientProfile(file) {
   CL.error = null; CL.limitError = null;
   let bytes;
   const refocus = () => { const b = document.getElementById('client-add'); if (b) b.focus(); };
   const refuse = (text) => { CL.busy = false; CL.error = { title: 'Profile not added. ', text }; render(); say(`Profile not added. ${text}`); refocus(); };
+  if (file.size > PE.MAX_PROFILE_BYTES) { refuse(PE.checkProfileFile(new Uint8Array(PE.MAX_PROFILE_BYTES + 1)).reason.replace(/^The file is [\d.]+ MB/, `The file is ${(file.size / 1048576).toFixed(1)} MB`)); return; }
   try { bytes = new Uint8Array(await file.arrayBuffer()); } catch (e) { refuse('The file could not be read.'); return; }
   const head = PE.checkProfileFile(bytes);
   if (!head.ok) { refuse(head.reason); return; }
@@ -141,48 +147,68 @@ async function addClientProfile(file) {
   catch (e) { refuse('The color engine (LittleCMS) did not load, so a client profile cannot be used here right now. The six built-in conditions still work.'); return; }
   CL.busy = false;
   if (!out.r.ok) { refuse(out.r.reason); return; }
-  if (CL.cond) CL.cond.close();
-  CL.cond = out.r.condition; CL.status = 'ready';
-  CL.meta = { sha256: out.sha256, name: CL.cond.label, fileName: file.name, size: bytes.length, statedLimit: null, selected: true };
-  saveClientMeta();
-  try { await idbPutProfile(out.sha256, bytes); CL.storeNote = null; } catch (e) { CL.storeNote = 'This browser could not keep the file, so the profile lasts until this page is closed.'; }
-  render(); say(`Client profile added: ${CL.cond.label}. It is now the selected print condition.`); refocus();
+  dropClient();
+  CL.cond = out.r.condition; CL.bytes = bytes; CL.status = 'ready';
+  S.client = { name: CL.cond.label, fileName: file.name.slice(0, 200), size: bytes.length, sha256: out.sha256, statedLimit: null, selected: true };
+  save();
+  await keepBytes(out.sha256, bytes);
+  render(); say(`Client profile added: ${CL.cond.label}. It is now the selected print condition and is saved with the project.`); refocus();
 }
-async function restoreClientProfile() {
-  let meta = null;
-  try { meta = JSON.parse(localStorage.getItem(CLIENT_KEY) || 'null'); } catch (e) { meta = null; }
-  if (!meta || typeof meta.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(meta.sha256)) return;
-  // Read as untrusted: only known fields, of the right kind; the profile's own name comes back from the file itself.
-  const lim = PE.parseStatedLimit(meta.statedLimit == null ? '' : String(meta.statedLimit));
-  meta = { sha256: meta.sha256, name: String(meta.name || '').slice(0, 80), fileName: String(meta.fileName || '').slice(0, 200), size: Number(meta.size) || 0, statedLimit: lim.ok ? lim.value : null, selected: meta.selected === true };
-  CL.meta = meta; CL.status = 'restoring'; CL.busy = true; render();
+/**
+ * Load the profile S.client names: from `bytes` (a project file just opened) or from this browser's IndexedDB (a reload).
+ * Returns null when it opened, else the reason; on failure S.client is cleared, because a project must not name a profile it cannot use.
+ */
+async function loadClientFor(bytes) {
+  const want = S.client;
+  if (!want) { dropClient(); return null; }
+  CL.status = 'restoring'; CL.busy = true; render();
+  let reason = null;
   try {
-    const stored = await idbGetProfile(meta.sha256);
-    if (!stored) throw new Error('missing');
-    const bytes = new Uint8Array(stored);
-    const { r, sha256 } = await openClientBytes(bytes, meta.fileName, meta.statedLimit ?? null);
-    if (!r.ok || sha256 !== meta.sha256) throw new Error(r.ok ? 'changed' : r.reason);
-    CL.cond = r.condition; CL.status = 'ready'; meta.name = r.condition.label; meta.size = bytes.length;
+    const b = bytes || await idbGetProfile(want.sha256).catch(() => null);
+    if (!b) throw new Error('This browser no longer has the file. Open the project file again to bring it back.');
+    const u8 = new Uint8Array(b);
+    const head = PE.checkProfileFile(u8);
+    if (!head.ok) throw new Error(head.reason);
+    const { r, sha256 } = await openClientBytes(u8, want.fileName, want.statedLimit ?? null);
+    if (sha256 !== want.sha256) throw new Error('The file does not match the one the project names (its SHA-256 differs).');
+    if (!r.ok) throw new Error(r.reason);
+    dropClient();
+    CL.cond = r.condition; CL.bytes = u8; CL.status = 'ready';
+    if (bytes) await keepBytes(sha256, u8);
   } catch (e) {
-    CL.cond = null; CL.meta = null; CL.status = 'none'; saveClientMeta();
-    CL.error = { title: 'Client profile not restored. ', text: `The profile saved in this browser (${meta.name || 'unnamed'}) could not be opened again, so it was set aside. Add it again to use it.` };
+    reason = (e && e.message) || 'The profile could not be opened.';
+    dropClient(); S.client = null; save();
   }
   CL.busy = false; render();
+  return reason;
+}
+async function restoreClientProfile() {
+  // pe-update72 kept the details apart from the project; carry them into it once, then forget the old key.
+  try {
+    const old = JSON.parse(localStorage.getItem(LEGACY_CLIENT_KEY) || 'null');
+    if (old && !S.client) {
+      const v = PE.validateState({ ...S, client: { name: old.name, fileName: old.fileName, size: old.size, sha256: old.sha256, statedLimit: old.statedLimit ?? null, selected: old.selected === true } });
+      if (v.ok && v.state.client) { S.client = v.state.client; save(); }
+    }
+    localStorage.removeItem(LEGACY_CLIENT_KEY);
+  } catch (e) { /* storage unavailable or old details unreadable: nothing to carry over */ }
+  if (!S.client) return;
+  const name = S.client.name;
+  const reason = await loadClientFor(null);
+  if (reason) { CL.error = { title: 'Client profile not restored. ', text: `${reason} The project's profile (${name || 'unnamed'}) was set aside; add it again to use it.` }; render(); }
 }
 async function removeClientProfile() {
   const name = CL.cond ? CL.cond.label : 'The client profile';
-  if (CL.cond) CL.cond.close();
-  CL.cond = null; CL.meta = null; CL.status = 'none'; CL.error = null; CL.limitError = null; CL.storeNote = null;
-  saveClientMeta();
+  dropClient(); CL.error = null; S.client = null; save();
   try { await idbClearProfiles(); } catch (e) { /* nothing stored */ }
-  render(); say(`${name} removed. The print condition is back to ${selName()}.`);
+  render(); say(`${name} removed from the project. The print condition is back to ${selName()}.`);
   const b = document.getElementById('client-add'); if (b) b.focus();
 }
 function setStatedLimit(text) {
   const r = PE.parseStatedLimit(text);
-  if (r.ok && !CL.limitError && r.value === (CL.meta.statedLimit ?? null)) return;
+  if (r.ok && !CL.limitError && r.value === (S.client.statedLimit ?? null)) return;
   if (!r.ok) { CL.limitError = r.reason; render(); const el = document.getElementById('client-limit'); if (el) el.focus(); return; }
-  CL.limitError = null; CL.cond = CL.cond.withStatedLimit(r.value); CL.meta.statedLimit = r.value; saveClientMeta();
+  CL.limitError = null; CL.cond = CL.cond.withStatedLimit(r.value); S.client.statedLimit = r.value; save();
   render(); say(r.value == null ? `Ink limit back to the estimate, about ${CL.cond.estimate ? CL.cond.estimate.rounded : '?'}%.` : `Ink limit set to ${r.value}%, as the printer states.`);
 }
 
@@ -523,10 +549,10 @@ function renderAnalyze() {
         h('p', { class: 'small muted' }, 'Lab D50 is the hub for print and spot color: ICC profiles and Pantone reference values use it.')),
       h('div', { class: 'stack' }, h('h4', null, 'Print'),
         h('div', { class: 'stack-s', role: 'group', 'aria-label': 'Print condition' }, REGIONS.map((r) => h('div', { class: 'stack-xs' }, h('span', { class: 'small muted' }, `${r.label}`),
-          segmented(PROFILES.filter((x) => x.region === r.id).map((x) => ({ id: x.id, label: x.short })), selId(), (id) => { S.profile = id; if (CL.meta) { CL.meta.selected = false; saveClientMeta(); } commit(); }, r.label, 'seg-wrap'))),
+          segmented(PROFILES.filter((x) => x.region === r.id).map((x) => ({ id: x.id, label: x.short })), selId(), (id) => { S.profile = id; if (S.client) S.client.selected = false; commit(); }, r.label, 'seg-wrap'))),
           // The client's condition (D52): one option, so a one-button group; it joins the six as one single choice across the groups.
           CL.cond && h('div', { class: 'stack-xs' }, h('span', { class: 'small muted' }, 'Client printer'),
-            segmented([{ id: PE.CLIENT_ID, label: CL.cond.short }], selId(), () => { CL.meta.selected = true; saveClientMeta(); commit(); }, 'Client printer', 'seg-wrap'))),
+            segmented([{ id: PE.CLIENT_ID, label: CL.cond.short }], selId(), () => { S.client.selected = true; commit(); }, 'Client printer', 'seg-wrap'))),
         clientBlock(),
         isClient ? clientNote() : h('p', { class: 'small' }, h('b', null, `${regionName(prof.region)}. `), prof.where),
         isClient ? printCard(a, p) : lutStatus === 'loading' ? h('p', { class: 'muted' }, 'Loading print data…') : lutStatus === 'failed' || !p ? notice('warn', 'The print lookup tables did not load, so print values are unavailable. Screen values above still work.') : printCard(a, p))),
@@ -538,7 +564,7 @@ function clientBlock() {
   const input = h('input', { type: 'file', id: 'client-file', accept: '.icc,.icm', style: 'display:none', 'aria-label': 'Add a client printer profile', tabindex: '-1' });
   input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) addClientProfile(f); });
   return h('div', { class: 'stack-s', id: 'client-block' },
-    !CL.cond && !CL.busy && h('p', { class: 'small muted' }, "Have the printer's own ICC profile? Add it as the client's condition beside these six. The file is checked first and stays in this browser."),
+    !CL.cond && !CL.busy && h('p', { class: 'small muted' }, "Have the printer's own ICC profile? Add it as the client's condition beside these six. The file is checked first and is saved with the project."),
     h('div', { class: 'row' },
       h('button', { type: 'button', class: 'btn outlined small', id: 'client-add', disabled: CL.busy, onclick: () => input.click() }, CL.cond ? 'Replace client profile…' : 'Add client profile…'),
       CL.cond && h('button', { type: 'button', class: 'btn text small', id: 'client-remove', disabled: CL.busy, onclick: removeClientProfile }, 'Remove client profile'),
@@ -549,13 +575,13 @@ function clientBlock() {
 }
 /** What the client's condition is, how it was checked, and its ink limit (estimate or the printer's figure). */
 function clientNote() {
-  const c = CL.cond, m = CL.meta, i = c.info, est = c.estimate;
+  const c = CL.cond, m = S.client, i = c.info, est = c.estimate;
   const same = PE.builtInMatch(c.profileSha256, lutStatus === 'ready' ? luts : {});
   const idLine = i.idCheck === 'match' ? 'Its Profile ID, the fingerprint inside the file, matches its contents.' : i.idCheck === 'absent' ? 'It carries no Profile ID, so its contents could not be checked against one.' : 'Version 2 profiles carry no Profile ID to check.';
   return h('div', { class: 'stack-s' },
     h('p', { class: 'small' }, h('b', null, "Client's condition. "), `${c.label}${m.fileName && m.fileName.replace(/\.(icc|icm)$/i, '') !== c.label.replace(/\.(icc|icm)$/i, '') ? `, from the file ${m.fileName}` : ''} (${Math.round(m.size / 1024).toLocaleString('en-US')} KB, ICC version ${i.version}). Converted in this page by LittleCMS, with the same intent as the six tables. It is the client's own condition, not a reference one, so its values are only as good as the file. ${idLine}`),
     same && h('p', { class: 'small muted' }, `This is the same file the ${(PROFILES.find((x) => x.id === same.id) || {}).short || same.label} table is computed from (identical SHA-256).`),
-    h('p', { class: 'small muted' }, 'Kept in this browser, apart from the project: it is not in project files or exports yet.'),
+    h('p', { class: 'small muted' }, "Saved with the project: the project file carries the profile, and every export and the palette review show this condition, named as the client's."),
     field('client-limit', 'Ink limit the printer states (%)', m.statedLimit == null ? '' : String(m.statedLimit), { compact: true, onchange: setStatedLimit, onenter: setStatedLimit, error: CL.limitError,
       support: est ? `Estimated from the profile: about ${est.rounded}%, the highest total ink its tables give (low confidence). A limit the printer states replaces it; leave this blank to use the estimate.` : 'The profile gave no estimate. Enter the limit the printer states.' }));
 }
@@ -1030,8 +1056,10 @@ function originSection() {
 /** The comparison model (D48) with the default print profile when the tables have loaded. */
 function reviewNow() {
   const id = PE.PRINT_PROFILES[0].id;
-  const printOf = lutStatus === 'ready' ? (hex) => { const p = PE.analyze(hex, luts).print[id]; return { [id]: { cmyk: p.cmyk, inGamut: p.inGamut, printableNeighbor: p.printableNeighbor.hex } }; } : null;
-  return PE.reviewModel(S, { printOf });
+  const cl = CL.cond && S.client ? { id: PE.CLIENT_ID, short: CL.cond.label } : null; // the client's condition beside GRACoL (D52)
+  const rec = (p) => ({ cmyk: p.cmyk, inGamut: p.inGamut, printableNeighbor: p.printableNeighbor.hex });
+  const printOf = lutStatus === 'ready' ? (hex) => { const a = PE.analyze(hex, printLuts()); return { [id]: rec(a.print[id]), ...(cl ? { [cl.id]: rec(a.print[cl.id]) } : {}) }; } : null;
+  return PE.reviewModel(S, { printOf, client: cl });
 }
 /** Top of Checks when any slot has a proposal: the brand as entered against the proposals (D48). */
 function comparisonSection() {
@@ -1091,16 +1119,16 @@ async function deliver(file) {
   try { triggerDownload(file.name, file.data, file.mime); return { ok: true, text: `Downloaded ${file.name}.` }; }
   catch (e) { return { ok: false, text: 'This browser refused the download.' }; }
 }
-function currentModel() { return PE.buildExportModel(S, luts, { lex: LEX }); }
+function currentModel() { return PE.buildExportModel(S, luts, { lex: LEX, client: CL.cond }); }
 async function runExport(id) {
   if (exportUi.busy) return;
   exportUi.busy = id; exportUi.results[id] = { ok: true, text: 'Building…' }; render();
   let res;
   try {
     const model = currentModel();
-    const file = id === 'all' ? null : await PE.buildFile(id, model, S, { aseTones: exportUi.aseTones });
+    const file = id === 'all' ? null : await PE.buildFile(id, model, S, { aseTones: exportUi.aseTones, clientBytes: CL.bytes });
     if (id === 'all') {
-      const files = await PE.buildAll(model, S, { aseTones: exportUi.aseTones });
+      const files = await PE.buildAll(model, S, { aseTones: exportUi.aseTones, clientBytes: CL.bytes });
       res = await deliver(PE.zipAll(files, model));
       res.warnings = files.flatMap((f) => f.warnings.map((w) => `${f.name}: ${w}`));
     } else { res = await deliver(file); res.warnings = file.warnings; }
@@ -1113,13 +1141,18 @@ async function runExport(id) {
 async function openProject(file, where = 'export') {
   const fail = (errors, warnings) => { exportUi.projectMsg = { ok: false, where, errors, warnings: warnings || [] }; render(); say('The project file was not opened'); };
   if (!file) return;
-  if (file.size > PE.MAX_PROJECT_BYTES) return fail(['The file is too large to be a Palette Engine project.']);
+  if (file.size > PE.MAX_PROJECT_FILE_BYTES) return fail(['The file is too large to be a Palette Engine project.']);
   let text; try { text = await file.text(); } catch (e) { return fail(['The file could not be read.']); }
   const r = PE.parseProject(text);
   if (!r.ok) return fail(r.errors, r.warnings);
   S = r.state; S.step = S.seed ? where : 'seed'; // stay on the step it was opened from (a project with no seed has nothing to show past Seed)
-  exportUi.results = {}; exportUi.projectMsg = { ok: true, where: S.step, errors: [], warnings: r.warnings, savedAt: r.savedAt, name: file.name };
-  saveNote = 'Opened from a project file'; commit(); say('Project opened');
+  CL.error = null;
+  // The client profile (D52) comes with the project: open the one it carries, or drop the one that was loaded.
+  const warnings = r.warnings.slice();
+  if (S.client) { const name = S.client.name; const why = await loadClientFor(r.clientBytes); if (why) warnings.push(`The client printer profile${name ? ` "${name}"` : ''} could not be opened, so the project opened without it: ${why}`); }
+  else { dropClient(); idbClearProfiles().catch(() => {}); }
+  exportUi.results = {}; exportUi.projectMsg = { ok: true, where: S.step, errors: [], warnings, savedAt: r.savedAt, name: file.name };
+  saveNote = 'Opened from a project file'; commit(); say(S.client ? `Project opened, with the client profile ${S.client.name}` : 'Project opened');
   requestAnimationFrame(() => { const t = $('#panel-title'); if (t) t.focus({ preventScroll: false }); }); // the control that was used is gone after the redraw
 }
 // One way to open a project file, used on the Seed step (so a saved project can be the starting point) and on the Export step.
@@ -1200,7 +1233,7 @@ function renderExport() {
       h('div', { class: 'row-between' }, h('h3', null, f.label), h('span', { class: 'mono small muted' }, model ? `${model.slug}${f.suffix}` : `…${f.suffix}`)),
       h('p', null, f.plain), h('p', { class: 'small muted' }, f.blurb),
       f.id === 'ase' && h('div', { class: 'stack-s' }, toggleSwitch('Also include the 84 tonal-palette colors', exportUi.aseTones, (v) => { exportUi.aseTones = v; render(); }),
-        notice('warn', h('div', null, h('b', null, 'What this file is. '), 'Colors are stored as plain RGB, CMYK and Lab values. No color profile is embedded, so set the CMYK working space to the profile named in each group. SWOP and the three European conditions are not included, and the spot group appears only when you pasted spot values. ',
+        notice('warn', h('div', null, h('b', null, 'What this file is. '), `Colors are stored as plain RGB, CMYK and Lab values. No color profile is embedded, so set the CMYK working space to the profile named in each group. SWOP and the three European conditions are not included, ${CL.cond && S.client ? `the client's condition (${CL.cond.label}) has its own group, ` : ''}and the spot group appears only when you pasted spot values. `,
           ASE_TESTED_IN_ADOBE ? 'Opened and checked in Adobe apps.' : h('b', null, 'It has not been opened in Illustrator or InDesign; its structure was checked with three independent readers.')))),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn filled', id: `exp-${f.id}`, disabled: off, onclick: () => runExport(f.id) }, exportUi.busy === f.id ? 'Building…' : 'Save'),
         r && h('span', { class: 'small', role: 'status' }, r.text)),
@@ -1287,7 +1320,7 @@ let resetArmed = false;
 function init() {
   loadState();
   $('#reset').addEventListener('click', () => { const b = $('#reset'); if (!resetArmed) { resetArmed = true; b.textContent = 'Click again to clear this project'; setTimeout(() => { resetArmed = false; b.textContent = 'New project'; }, 4000); return; }
-    resetArmed = false; b.textContent = 'New project'; S = defaults(); exportUi.results = {}; exportUi.projectMsg = null; exportUi.confirmOpen = false; saveNote = 'Cleared'; try { localStorage.removeItem(STORE_KEY); } catch (e) {} render(); });
+    resetArmed = false; b.textContent = 'New project'; S = defaults(); dropClient(); CL.error = null; idbClearProfiles().catch(() => {}); exportUi.results = {}; exportUi.projectMsg = null; exportUi.confirmOpen = false; saveNote = 'Cleared'; try { localStorage.removeItem(STORE_KEY); } catch (e) {} render(); });
   $('#tabs').addEventListener('keydown', onTabKeys);
   renderFoot(); render(); loadLuts(); restoreClientProfile();
 }

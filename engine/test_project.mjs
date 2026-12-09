@@ -14,7 +14,7 @@ for (const [n, s] of [['A', stateA()], ['B', stateB()], ['C', stateC()], ['D', s
   const r = PE.parseProject(text);
   const { seedError, ...want } = s;
   check(`${n}: save then load returns the identical state`, r.ok && deep(r.state, { ...want, seedError: '' }) && r.warnings.length === 0, r.errors.join('; ') + JSON.stringify(r.state).slice(0, 100));
-  check(`${n}: the file is envelope + state, with the format name and a timestamp`, (() => { const o = JSON.parse(text); return o.format === 'palette-engine-project' && o.version === 3 && o.savedAt === NOW && o.state.v === 3; })());
+  check(`${n}: the file is envelope + state, with the format name and a timestamp`, (() => { const o = JSON.parse(text); return o.format === 'palette-engine-project' && o.version === 4 && o.savedAt === NOW && o.state.v === 4; })());
 }
 check('saving is deterministic for the same state and time', PE.serializeProject(stateA(), { now: NOW }) === PE.serializeProject(stateA(), { now: NOW }));
 check('a state saved twice through load stays byte-identical (no drift)', (() => { const t1 = PE.serializeProject(stateB(), { now: NOW }); const t2 = PE.serializeProject(PE.parseProject(t1).state, { now: NOW }); const t3 = PE.serializeProject(PE.parseProject(t2).state, { now: NOW }); return t2 === t3 && deep(JSON.parse(t1), JSON.parse(t2)); })());
@@ -29,7 +29,7 @@ const bad = (name, mutate, expect) => {
   const r = PE.parseProject(JSON.stringify(o));
   check(`refused: ${name}`, !r.ok && r.state === null && r.errors.length > 0 && (!expect || r.errors.join(' ').includes(expect)), r.errors.join('; '));
 };
-bad('unknown project version', (o) => { o.state.v = 4; }, 'Unsupported');
+bad('unknown project version', (o) => { o.state.v = 5; }, 'Unsupported');
 bad('unknown envelope version', (o) => { o.version = 9; }, 'Unsupported');
 bad('another format', (o) => { o.format = 'something-else'; }, 'not a Palette Engine project');
 bad('seed hex that is not a color', (o) => { o.state.seed.hex = 'javascript:alert(1)'; }, 'seed.hex');
@@ -99,7 +99,7 @@ bad('palette path value that is unknown', (o) => { o.state.path = 'sheet'; }, 'p
   check('a version 1 project file (Fernhill, as committed before D44) still opens', r.ok, r.errors.join('; '));
   check('version 1: each supporting record becomes a one-color list, nothing else changes', r.ok && r.state.supporting.secondary.length === 1 && r.state.supporting.secondary[0].hex === o.state.supporting.secondary.hex && r.state.supporting.tertiary[0].rationale === o.state.supporting.tertiary.rationale && r.state.seed.hex === o.state.seed.hex && deep(r.state.accepted, o.state.accepted));
   check('version 1: one warning says the file is from an earlier version', r.warnings.length === 1 && /earlier version/.test(r.warnings[0]), r.warnings.join('; '));
-  check('version 1: saving again writes version 3, and that reloads with no warning', (() => { const t = PE.serializeProject(r.state, { now: NOW }); const r2 = PE.parseProject(t); return JSON.parse(t).version === 3 && r2.ok && r2.warnings.length === 0 && deep(r2.state, r.state); })());
+  check('version 1: saving again writes version 4, and that reloads with no warning', (() => { const t = PE.serializeProject(r.state, { now: NOW }); const r2 = PE.parseProject(t); return JSON.parse(t).version === 4 && r2.ok && r2.warnings.length === 0 && deep(r2.state, r.state); })());
   check('version 1: a null tier stays empty', PE.validateState({ v: 1, seed: { hex: '#112233', origin: 'manual' }, supporting: { secondary: null, tertiary: null } }).state.supporting.secondary.length === 0);
   check('version 1: a list in a version 1 file is refused', !PE.validateState({ v: 1, seed: { hex: '#112233', origin: 'manual' }, supporting: { secondary: [] } }).ok);
   const mA = PE.buildExportModel(r.state, {}, { date: '2026-09-28' }), mB = PE.buildExportModel(PE.parseProject(fs.readFileSync(new URL('../examples/fernhill-bakery/fernhill-bakery.palette-project.json', import.meta.url), 'utf8')).state, {}, { date: '2026-09-28' });
@@ -147,7 +147,7 @@ bad('palette path value that is unknown', (o) => { o.state.path = 'sheet'; }, 'p
   refused('a held note key that is not a role position', (o) => { o.state.supporting.secondary[0].proposal = prop; o.state.supporting.secondary[0].held = { overrides: { light: { tertiary: '#111111' } } }; }, 'role position');
   refused('four neutrals', (o) => { o.state.neutrals = [1, 2, 3, 4].map(() => ({ hex: '#111111', rationale: '', fromTier: 'tertiary' })); }, 'the most is 3');
   refused('neutrals in a version 2 file', (o) => { o.version = 2; o.state.v = 2; o.state.neutrals = [{ hex: '#111111', rationale: '', fromTier: 'tertiary' }]; }, 'version 3');
-  check('D47: a version 2 file opens with no warning and every color existing', (() => { const o = v3(); o.version = 2; o.state.v = 2; delete o.state.neutrals; const r = PE.parseProject(JSON.stringify(o)); return r.ok && r.warnings.length === 0 && r.state.v === 3 && r.state.neutrals.length === 0 && PE.supportSlots(r.state).every((x) => x.choice === 'existing'); })());
+  check('D47: a version 2 file opens with no warning and every color existing', (() => { const o = v3(); o.version = 2; o.state.v = 2; delete o.state.neutrals; const r = PE.parseProject(JSON.stringify(o)); return r.ok && r.warnings.length === 0 && r.state.v === 4 && r.state.neutrals.length === 0 && PE.supportSlots(r.state).every((x) => x.choice === 'existing'); })());
 }
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');
 process.exit(fails ? 1 : 0);

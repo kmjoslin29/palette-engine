@@ -41,8 +41,8 @@ export async function buildFile(id, model, state, opts = {}) {
   else if (id === 'md') data = markdownSpec(model);
   else if (id === 'ase') data = buildAse(model, { includeTones: !!opts.aseTones });
   else if (id === 'pdf') { const r = await buildSpecSheetPdf(model); data = r.bytes; warnings = r.warnings; }
-  else if (id === 'project') data = serializeProject(state, { now: opts.now });
-  else if (id === 'review') { const r = await buildReviewPdf(reviewModel(state, { printOf: model.printOf }), { date: model.date }); data = r.bytes; warnings = r.warnings; }
+  else if (id === 'project') data = serializeProject(state, { now: opts.now, clientBytes: opts.clientBytes || null });
+  else if (id === 'review') { const r = await buildReviewPdf(reviewModel(state, { printOf: model.printOf, client: model.conditions.client }), { date: model.date }); data = r.bytes; warnings = r.warnings; }
   return { id, label: f.label, name, mime: f.mime, data, bytes: typeof data === 'string' ? enc.encode(data).length : data.length, warnings };
 }
 /** Every file, in listing order. Requires an exportable model. */

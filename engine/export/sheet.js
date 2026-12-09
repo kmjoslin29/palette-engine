@@ -7,7 +7,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { ROLES } from '../palette.js';
 import { keyRoleList } from './markdown.js';
 import { contrastRatio } from '../checks.js';
-import { assertExportable, pairLabel, shortCite, oklchText, tacText, byRegion } from './model.js';
+import { assertExportable, pairLabel, shortCite, oklchText, tacText, byRegion, clientNote } from './model.js';
 
 export const PAGE = { w: 612, h: 792 }; // US Letter, points
 export const M = { l: 48, r: 48, top: 54, bottom: 76 };
@@ -180,7 +180,7 @@ export async function buildSpecSheetPdf(model) {
     ['Accessibility', model.accepted.length ? `${model.accepted.length} WCAG 2.2 failure${model.accepted.length === 1 ? ' is' : 's are'} accepted with a note (listed below).` : 'Every role pair passes WCAG 2.2 AA in light and dark.', model.accepted.length ? WARN : PASS],
     ['Locked', model.colors.filter((c) => c.locked).map((c) => c.name).join(', ') || 'No color is locked.'],
     ['Print gamut', flags.length ? flags.join(' ') : c0.printAvailable ? `Every color is within print gamut on all ${c0.profiles.length} print conditions.` : 'Print data was not available when this sheet was made.', flags.length ? WARN : null],
-    ['Print', `${byRegion(c0.profiles)}. ${c0.intent}. The swatches in the print columns are approximations, not proofs.`],
+    ['Print', `${byRegion(c0.profiles)}. ${c0.intent}. The swatches in the print columns are approximations, not proofs.${c0.client ? ` ${clientNote(model)}` : ''}`],
     ['Spot', model.spotDataset.entries ? `${model.spotDataset.entries} value${model.spotDataset.entries === 1 ? '' : 's'} pasted by the designer (Lab ${model.spotDataset.illuminant}); matches are approximate and not checked against a physical guide.` : 'No spot values were supplied.'],
   ]);
 
@@ -289,7 +289,7 @@ export async function buildSpecSheetPdf(model) {
 
   // ---- header and footer on every page ----------------------------------------------------------------------------
   const total = S.pages.length;
-  const footer = `Print values: ${byRegion(c0.profiles)}; ${c0.intent}; lookup tables built with LittleCMS. Swatches on screen and on paper are approximations, not proofs. Spot names are approximate, from values pasted by the designer (${model.spotDataset.entries} entr${model.spotDataset.entries === 1 ? 'y' : 'ies'}, Lab ${model.spotDataset.illuminant}) and not checked against a physical guide; verify under D50 light before a client commits. Pantone is a trademark of its owner.`;
+  const footer = `Print values: ${byRegion(c0.profiles)}; ${c0.intent}; lookup tables built with LittleCMS${c0.client ? "; the client's condition converted directly from its own profile" : ''}. Swatches on screen and on paper are approximations, not proofs. Spot names are approximate, from values pasted by the designer (${model.spotDataset.entries} entr${model.spotDataset.entries === 1 ? 'y' : 'ies'}, Lab ${model.spotDataset.illuminant}) and not checked against a physical guide; verify under D50 light before a client commits. Pantone is a trademark of its owner.`;
   S.pages.forEach((page, i) => {
     S.page = page; S.pageIndex = i;
     S.label(`${model.name} | brand color specification`, M.l, 24, { size: 7.5, color: MUTED, maxWidth: CW - 80 });

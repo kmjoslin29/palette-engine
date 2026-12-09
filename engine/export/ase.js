@@ -50,6 +50,9 @@ export function aseContents(model, { includeTones = false } = {}) {
   const pid = { coated: model.conditions.profiles[0].id, uncoated: model.conditions.profiles[2].id };
   for (const k of ['coated', 'uncoated']) if (model.conditions.printAvailable)
     groups.push({ name: ASE_GROUPS[k], colors: items.map((i) => ({ name: i.name, model: 'CMYK', values: i.print[pid[k]].cmyk.map((v) => v / 100), type: 'global' })) });
+  // The client's condition (D52) gets its own group, after the two GRACoL groups, named with the profile's own name.
+  const cl = model.conditions.client;
+  if (cl && model.conditions.printAvailable) groups.push({ name: cl.ase, colors: items.map((i) => ({ name: i.name, model: 'CMYK', values: i.print[cl.id].cmyk.map((v) => v / 100), type: 'global' })) });
   const spot = [], seen = new Set();
   for (const c of [...model.colors, ...model.neutrals]) for (const b of ['coated', 'uncoated']) for (const m of c.spot[b]) {
     if (m.dE00 > MAX_SPOT_DE || seen.has(m.name)) continue; seen.add(m.name);

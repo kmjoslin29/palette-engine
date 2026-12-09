@@ -10,6 +10,7 @@ import { cvdDistinctPairs } from '../checks.js';
 import { indexLexicon, matchDescriptors } from '../matcher.js';
 import { PRINT_PROFILES, PRINT_REGIONS, acceptKey, supportSlots, supportingForPalette, neutralSlots } from '../project.js';
 import { de00 } from '../de.js';
+import { CLIENT_ID } from '../profile.js';
 import { labD50 } from '../color.js';
 import { nearNeutral } from '../palette.js';
 
@@ -79,20 +80,25 @@ function evidenceFor(slot, rec, seedHex, ctx) {
 
 /**
  * state: validated project state. luts: { profileId: decodeLut(json) } (may be empty: print data is then null).
- * ctx: { lex (approved lexicon, optional), date (YYYY-MM-DD) }.
+ * ctx: { lex (approved lexicon, optional), date (YYYY-MM-DD), client (a profile.js condition for the client's printer, D52) }.
+ * The client's condition is used only when the state names that same profile (state.client.sha256); it is appended after the
+ * six, so everything that reads conditions by position (the ASE groups, the summary columns) keeps the built-in ones.
  */
 export function buildExportModel(state, luts = {}, ctx = {}) {
   if (!state || !state.seed) throw new Error('A seed color is needed before anything can be exported.');
   const date = ctx.date || new Date().toISOString().slice(0, 10);
   const palette = buildPalette(state.seed.hex, supportingForPalette(state), { overrides: state.overrides });
   const printReady = PRINT_PROFILES.every((p) => luts[p.id]);
+  const client = ctx.client && state.client && ctx.client.profileSha256 === state.client.sha256 ? ctx.client : null;
+  const useLuts = client ? { ...luts, [CLIENT_ID]: client } : luts;
+  const ids = [...PRINT_PROFILES.map((p) => p.id), ...(client ? [CLIENT_ID] : [])];
   const printCache = new Map();
   const printOf = (hex) => {
     if (!printReady) return null;
     const k = hex.toLowerCase();
     if (!printCache.has(k)) {
-      const a = analyze(k, luts);
-      printCache.set(k, Object.fromEntries(PRINT_PROFILES.map((p) => { const r = a.print[p.id]; return [p.id, { cmyk: r.cmyk, tac: r.tac, tacLimit: r.tacLimit, gamutDE00: r.gamutDE00, inGamut: r.inGamut, printableNeighbor: r.printableNeighbor.hex, note: r.note || null }]; })));
+      const a = analyze(k, useLuts);
+      printCache.set(k, Object.fromEntries(ids.map((id) => { const r = a.print[id]; return [id, { cmyk: r.cmyk, tac: r.tac, tacLimit: r.tacLimit, ...(r.client ? { limitEstimated: r.limitEstimated } : {}), gamutDE00: r.gamutDE00, inGamut: r.inGamut, printableNeighbor: r.printableNeighbor.hex, note: r.note || null }]; })));
     }
     return printCache.get(k);
   };
@@ -157,10 +163,12 @@ export function buildExportModel(state, luts = {}, ctx = {}) {
   for (const mode of ['light', 'dark']) for (const role of palette.overridden[mode]) overrides.push({ mode, role, hex: palette.schemes[mode][role] });
 
   const profiles = PRINT_PROFILES.map((p) => ({ id: p.id, short: p.short, region: PRINT_REGIONS.find((r) => r.id === p.region).name, label: luts[p.id] ? luts[p.id].label : p.short, tacLimit: luts[p.id] ? luts[p.id].tacLimit : null, sha256: luts[p.id] ? luts[p.id].profileSha256 : null, ase: p.ase }));
+  // The client's condition (D52), labeled with the profile's own name as the client's condition, never as a reference one.
+  if (client) profiles.push({ id: CLIENT_ID, short: client.label, region: CLIENT_REGION, label: `${client.label} (client's condition)`, tacLimit: client.tacLimit, limitEstimated: !!client.limitEstimated, sha256: client.profileSha256, ase: `Print ${client.label} CMYK (client)`, client: true, fileName: state.client.fileName || null, version: client.info ? client.info.version : null });
   return {
     generator: GENERATOR, date, name: (state.name || '').trim() || 'Untitled palette', slug: slugify((state.name || '').trim() || 'palette'),
     conditions: {
-      intent: INTENT, profiles, printAvailable: printReady, lutGrid: 33, wheel: WHEEL, roleModel: 'Material 3 (2021 role tones)',
+      intent: INTENT, profiles, client: client ? profiles[profiles.length - 1] : null, printAvailable: printReady, lutGrid: 33, wheel: WHEEL, roleModel: 'Material 3 (2021 role tones)',
       wcag: 'WCAG 2.2 AA is the pass/fail gate', apca: 'APCA is advisory, web only, never applied to print', cvd: 'Machado et al. 2009, full severity; roles collapse below ΔE00 10',
       gamut: 'Out of print gamut when the round-trip ΔE00 is above 2.0 (convention)',
     },
@@ -173,7 +181,7 @@ export function buildExportModel(state, luts = {}, ctx = {}) {
 
 /** The color record of build spec §4, JSON-shaped, for $extensions and the project record. */
 export function colorRecord(c, model) {
-  const print = c.print ? { intent: model.conditions.intent, ...Object.fromEntries(model.conditions.profiles.map((p) => [p.id, { cmyk: c.print[p.id].cmyk, tac: c.print[p.id].tac, tacLimit: c.print[p.id].tacLimit, gamutDE00: c.print[p.id].gamutDE00, inGamut: c.print[p.id].inGamut, printableNeighbor: c.print[p.id].printableNeighbor }])) } : null;
+  const print = c.print ? { intent: model.conditions.intent, ...Object.fromEntries(model.conditions.profiles.map((p) => [p.id, { cmyk: c.print[p.id].cmyk, tac: c.print[p.id].tac, tacLimit: c.print[p.id].tacLimit, ...(p.client ? { limitEstimated: !!c.print[p.id].limitEstimated, condition: 'client', profileName: p.short } : {}), gamutDE00: c.print[p.id].gamutDE00, inGamut: c.print[p.id].inGamut, printableNeighbor: c.print[p.id].printableNeighbor }])) } : null;
   return {
     id: c.id, role: c.role, name: c.name, origin: c.origin, locked: c.locked, rationale: c.rationale, tier: c.tier,
     ...(c.replaces ? { replaces: c.replaces.hex } : {}), ...(c.slotTier === 'neutral' ? { brandNeutral: { tone: c.tone, rolesFrom: 'seed' } } : {}),
@@ -190,7 +198,11 @@ export function colorRecord(c, model) {
 export const pairLabel = (f) => `${f.fg} on ${f.bg}${f.kind === 'non-text' ? ' (UI)' : ''}`;
 
 /** Total ink as text. A profile that states no limit (the FOGRA39 file) shows the ink alone, never a pass or fail. */
-export const tacText = (r) => (r.tacLimit == null ? `${r.tac}% (no limit stated)` : `${r.tac}% of ${r.tacLimit}%`);
+export const tacText = (r) => (r.tacLimit == null ? `${r.tac}% (no limit stated)` : r.limitEstimated ? `${r.tac}% of about ${r.tacLimit}% (estimated from the profile)` : `${r.tac}% of ${r.tacLimit}%`);
+/** Region shown for the client's condition (D52). */
+export const CLIENT_REGION = "Client's printer";
+/** One sentence on how the client's values were made, for the condition lines of every export; empty without a client. */
+export const clientNote = (model) => { const c = model.conditions.client; return c ? `${c.label}: converted directly from the client's own profile with LittleCMS 2.16 (same intent), not from a lookup table; ${c.limitEstimated ? `ink limit about ${c.tacLimit}%, estimated from the profile` : c.tacLimit == null ? 'no ink limit known' : `ink limit ${c.tacLimit}%, as the printer states`}. Its values are only as good as that file.` : ''; };
 
 /** 'North America: A; B. Europe: C; D.' for the conditions lines. `text` picks the name of each profile. */
 export const byRegion = (profiles, text = (p) => p.label) => {

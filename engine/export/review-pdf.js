@@ -34,6 +34,7 @@ function colorBlock(S, c, title, sub, x, width, labelOf) {
   const line = (k, v, color) => { S.label(k, x, y, { size: 7.5, k: 'bold', color: MUTED }); for (const ln of S.wrap(v, 7.5, 'regular', width - 78)) { S.label(ln, x + 78, y, { size: 7.5, color: color || INK }); y += 10; } };
   line('OKLCH', c.oklch);
   if (c.print) line(`CMYK`, `${cmykText(c.print.cmyk)} (${c.print.profile})${c.print.inGamut ? '' : `, outside print gamut; nearest printable ${c.print.printableNeighbor.toUpperCase()}`}`, c.print.inGamut ? INK : WARN);
+  if (c.printClient) line(`CMYK`, `${cmykText(c.printClient.cmyk)} (${c.printClient.profile})${c.printClient.inGamut ? '' : `, outside print gamut; nearest printable ${c.printClient.printableNeighbor.toUpperCase()}`}`, c.printClient.inGamut ? INK : WARN);
   line('On white', `${c.vsWhite.toFixed(2)}:1${c.vsWhite >= 4.5 ? ' (passes AA for text)' : c.vsWhite >= 3 ? ' (large text and graphics only)' : ' (fails AA)'}`);
   line('On black', `${c.vsBlack.toFixed(2)}:1${c.vsBlack >= 4.5 ? ' (passes AA for text)' : c.vsBlack >= 3 ? ' (large text and graphics only)' : ' (fails AA)'}`);
   for (const t of CVD_TYPES) { const b = c.closest.byType[t]; if (b) line(`${t[0].toUpperCase()}${t.slice(1)}`, `closest to ${labelOf[b.other] || b.other}, dE00 ${b.dE00.toFixed(1)}`, b.dE00 < CVD_LINE ? WARN : INK); }
@@ -90,6 +91,7 @@ export async function buildReviewPdf(review, { date } = {}) {
     ['Key roles that collapse under color-blind views, dark mode (pairs)', te.roleCvdDark, tp.roleCvdDark],
     ['Role pairs failing WCAG 2.2 AA contrast, light and dark', te.wcag, tp.wcag],
     ...(te.gamut == null ? [] : [[`Brand colors outside ${review.profile} print gamut`, te.gamut, tp.gamut]]),
+    ...(te.gamutClient == null ? [] : [[`Brand colors outside ${review.clientProfile} print gamut`, te.gamutClient, tp.gamutClient]]),
   ];
   S.heading('What changes', 12);
   S.table([{ w: 300 }, { w: 100 }, { w: 100 }], ['Measure (fewer is better)', 'Brand as entered', 'With the proposals'], rowsT.map(([k, a, b]) => [k, String(a), { text: String(b), ...cmp(a, b) }]));
