@@ -32,10 +32,12 @@ export function decodeLut(json) {
 }
 
 /**
- * Tetrahedral interpolation. rgb = [r, g, b] in 0..1.
+ * Tetrahedral interpolation. rgb = [r, g, b] in 0..1. A condition with convert() (the client profile, D52) is converted directly.
  * Returns { cmyk:[4] (0..100), printLab:[3], rtLab:[3] } in Lab D50.
  */
 export function lookup(lut, rgb) {
+  // A client printer profile (D52) converts each color directly instead of reading a table; see engine/profile.js.
+  if (typeof lut.convert === 'function') return lut.convert(rgb);
   const { n, v } = lut;
   const p = rgb.map((c) => Math.min(Math.max(c, 0), 1) * (n - 1));
   const i0 = p.map((x) => Math.min(Math.floor(x), n - 2));

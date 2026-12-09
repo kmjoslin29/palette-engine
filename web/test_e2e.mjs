@@ -2,6 +2,8 @@
 // light and dark, phone width, keyboard focus, reload. Gate: zero page errors, console errors or failed requests.
 // Run after: node build/bundle.mjs && node build/make_page.mjs
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as PE from '../dist/engine.mjs';
 import { makeChecker, startSite, launch, openApp, download, readZip, contrastAudit } from './harness.mjs';
 
@@ -509,6 +511,70 @@ for (const scheme of ['light', 'dark']) for (const width of [375, 1100]) {
   s = await st(page);
   check('D47: a neutral can be moved back to its tier as an existing color', s.neutrals.length === 1 && s.supporting.tertiary.length === 1 && s.supporting.tertiary[0].hex === '#b8b8b8' && s.supporting.tertiary[0].origin === 'manual');
   check('D47: no page errors in the neutral flow', errors.length === 0, errors.join(' | '));
+  await ctx.close();
+}
+// ---- D52: a client's own printer profile ----------------------------------------------------------------------------------
+// The refusals run on made-up files. The rest needs GRACoL2013_CRPC6.icc in profiles/ (or PE_ICC_DIR); without it those checks are skipped.
+{
+  const { ctx, page, errors } = await openApp(browser, site.url);
+  const lib = []; page.on('request', (r) => { if (/\/lib\/lcms\./.test(r.url())) lib.push(r.url()); });
+  await page.fill('#seed-input', '#1F5FA8'); await page.click('button:has-text("Use this color")'); await page.waitForSelector('text=Your seed');
+  await page.click('button:has-text("Continue to analysis")'); await page.waitForSelector('text=Analyze the seed');
+  check('D52: Analyze offers Add client profile, and LittleCMS is not fetched until one is added', (await page.isVisible('#client-add')) && /Add it as the client's condition beside these six/.test(await panelText(page)) && lib.length === 0);
+  const header = (cls, space) => { const b = Buffer.alloc(2048); b.writeUInt32BE(2048, 0); b[8] = 4; b.write(cls, 12, 'latin1'); b.write(space, 16, 'latin1'); b.write('Lab ', 20, 'latin1'); b.write('acsp', 36, 'latin1'); b.writeUInt32BE(1, 128); return b; };
+  const refused = async (name, buffer) => { await page.setInputFiles('#client-file', { name, mimeType: 'application/octet-stream', buffer }); await page.waitForSelector('#client-block .notice.fail'); return page.textContent('#client-block'); };
+  const jpg = Buffer.alloc(3000); jpg.set([0xff, 0xd8, 0xff, 0xe0]);
+  let t = await refused('photo.jpg', jpg);
+  check('D52: a JPEG is refused with a plain reason, before the library is fetched', /Profile not added\./.test(t) && /not an ICC color profile/.test(t) && lib.length === 0 && /Profile not added/.test(await page.textContent('#live')));
+  t = await refused('sRGB.icc', header('mntr', 'RGB '));
+  check('D52: a monitor profile is refused as a display profile', /display \(monitor\) profile/.test(t) && lib.length === 0);
+  t = await refused('desk.icc', header('prtr', 'RGB '));
+  check('D52: an RGB printer profile is refused, asking for a CMYK press profile', /RGB printer profile/.test(t));
+  check('D52: a refused file adds no condition and leaves the project profile alone', (await page.$$('[aria-label="Client printer"]')).length === 0 && (await st(page)).profile === 'gracol2013_crpc6');
+  const icc = path.join(process.env.PE_ICC_DIR || fileURLToPath(new URL('../profiles/', import.meta.url)), 'GRACoL2013_CRPC6.icc');
+  if (!fs.existsSync(icc)) console.log(`SKIP  D52 checks with a real profile: ${icc} not found`);
+  else {
+    await page.setInputFiles('#client-file', icc);
+    await page.waitForSelector('[aria-label="Client printer"] button[aria-pressed="true"]', { timeout: 30000 });
+    t = await panelText(page);
+    check('D52: the profile is added as a Client printer group with one button, pressed; nothing else is pressed', (await page.$$eval('#panel [aria-label="Print condition"] button[aria-pressed="true"]', (b) => b.map((x) => x.closest('[role="group"]').getAttribute('aria-label')).join())) === 'Client printer');
+    check('D52: the card names the client\'s condition by the profile\'s own name and says it is not a reference', /Client's condition\. GRACoL2013_CRPC6\.icc \(3,381 KB, ICC version 4\.2\)\./.test(t) && /not a reference one/.test(t) && /Profile ID, the fingerprint inside the file, matches its contents/.test(t));
+    check('D52: it says when the file is the one a built-in table comes from', /same file the GRACoL 2013 coated table is computed from/.test(t));
+    check('D52: the ink limit is the estimate, shown as about 320%', /Total ink \d+% of about 320%, estimated from the profile/.test(t) && /Within the estimate/.test(t) && /Estimated from the profile: about 320%/.test(t));
+    const row = await page.$$eval('#panel tbody tr', (rs) => rs.map((r) => [...r.cells].map((c) => c.textContent.trim()).join('|')).filter((x) => /\(client\)/.test(x)));
+    const grac = await page.$$eval('#panel tbody tr', (rs) => rs.map((r) => [...r.cells].map((c) => c.textContent.trim()).join('|')).filter((x) => /^GRACoL 2013 coated\|/.test(x)));
+    check('D52: the table gains a client row; #1F5FA8 is 90/61/0/0 there and in the GRACoL row', row.length === 1 && /^GRACoL2013_CRPC6\.icc \(client\)\|Client's printer\|90\|61\|0\|0\|\d+ \/ about 320%/.test(row[0]) && /\|90\|61\|0\|0\|/.test(grac[0]), [row, grac]);
+    check('D52: the library was fetched once each (lcms.js, lcms.wasm)', lib.length === 2 && lib.some((u) => u.endsWith('lcms.js')) && lib.some((u) => u.endsWith('lcms.wasm')), lib.join());
+    check('D52: the project state is unchanged (the client profile is not in the project yet)', (await st(page)).profile === 'gracol2013_crpc6' && !JSON.stringify(await st(page)).includes('client'));
+    await page.fill('#client-limit', '300'); await page.press('#client-limit', 'Enter'); await page.waitForTimeout(150);
+    t = await panelText(page);
+    check('D52: a stated limit replaces the estimate', /of a 300% limit, as the printer states/.test(t) && /\d+ \/ 300%/.test(t) && /Ink limit set to 300%/.test(await page.textContent('#live')));
+    await page.fill('#client-limit', 'about 300'); await page.press('#client-limit', 'Enter'); await page.waitForTimeout(150);
+    check('D52: a limit that is not a whole percent shows an error under the field and changes nothing', /Enter the limit as a whole percent/.test(await panelText(page)) && /of a 300% limit/.test(await panelText(page)));
+    await page.fill('#client-limit', ''); await page.press('#client-limit', 'Enter'); await page.waitForTimeout(150);
+    check('D52: clearing the field returns to the estimate', /of about 320%, estimated from the profile/.test(await panelText(page)));
+    await goto(page, 'checks');
+    check('D52: Checks reads print legibility under the client\'s condition while it is selected', /onSurface on surface under GRACoL2013_CRPC6\.icc \(client\): ΔL\*/.test(await panelText(page)));
+    await page.reload(); await page.waitForFunction(() => document.querySelector('#panel-title')); await goto(page, 'analyze');
+    await page.waitForSelector('[aria-label="Client printer"] button[aria-pressed="true"]', { timeout: 30000 });
+    check('D52: after a reload the profile is restored from this browser and still selected', /Client's condition\. GRACoL2013_CRPC6\.icc/.test(await panelText(page)));
+    await page.click('#panel button[aria-pressed]:has-text("SWOP 2013")'); await page.waitForTimeout(150);
+    check('D52: choosing a built-in condition deselects the client\'s, and the client row stays in the table', (await st(page)).profile === 'swop2013c3_crpc5' && /of a 300% limit/.test(await panelText(page)) && !/Client's condition\./.test(await panelText(page)) && /\(client\)/.test(await panelText(page)) && (await page.$$eval('#panel [aria-label="Print condition"] button[aria-pressed="true"]', (b) => b.length)) === 1);
+    await page.click('#client-remove'); await page.waitForTimeout(200);
+    check('D52: Remove takes the profile away, announces it and puts focus on Add', (await page.$$('[aria-label="Client printer"]')).length === 0 && !/\(client\)/.test(await panelText(page)) && /removed/.test(await page.textContent('#live')) && (await page.evaluate(() => document.activeElement.id)) === 'client-add');
+    await page.reload(); await page.waitForFunction(() => document.querySelector('#panel-title')); await goto(page, 'analyze'); await page.waitForTimeout(300);
+    check('D52: after Remove and a reload nothing is restored', (await page.$$('[aria-label="Client printer"]')).length === 0 && !(await page.evaluate(() => localStorage.getItem('pe.client.v1'))));
+    await page.setInputFiles('#client-file', icc); await page.waitForSelector('[aria-label="Client printer"] button[aria-pressed="true"]', { timeout: 30000 });
+    const audit = await contrastAudit(page);
+    await page.evaluate(() => { const m = JSON.parse(localStorage.getItem('pe.client.v1')); localStorage.setItem('pe.client.v1', JSON.stringify({ ...m, statedLimit: '<b>9999</b>', selected: 'yes', name: '<img src=x onerror=alert(1)>' })); });
+    await page.reload(); await page.waitForFunction(() => document.querySelector('#panel-title')); await goto(page, 'analyze');
+    await page.waitForSelector('[aria-label="Client printer"] button', { timeout: 30000 });
+    await page.waitForFunction(() => !document.querySelector('#panel').textContent.includes('Loading print data'));
+    const th = await panelText(page);
+    check('D52: tampered saved details are read as untrusted: the limit falls back to the estimate, "yes" is not a selection, the name comes from the file', /GRACoL2013_CRPC6\.icc \(client\)Client's printer[\d]+\d+ \/ about 320%/.test(th) && !/9999/.test(th) && (await page.$$eval('[aria-label="Client printer"] button[aria-pressed="true"]', (b) => b.length)) === 0 && (await page.textContent('[aria-label="Client printer"] button')) === 'GRACoL2013_CRPC6.icc' && (await page.$$('#panel img')).length === 0, JSON.stringify([th.match(/\(client\)[^%]*%/g), await page.$$eval('[aria-label="Client printer"] button[aria-pressed="true"]', (b) => b.length), await page.textContent('[aria-label="Client printer"] button'), (await page.$$('#panel img')).length]));
+    check('D52: the client controls pass the contrast audit', audit.count > 0 && audit.fail.length === 0, JSON.stringify(audit.fail.slice(0, 3)));
+  }
+  check('D52: no page errors, console errors or failed requests', errors.length === 0, errors.join(' | '));
   await ctx.close();
 }
 {

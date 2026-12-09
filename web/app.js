@@ -81,6 +81,111 @@ async function loadLuts() {
   render();
 }
 
+// --- client printer profile (D52) ------------------------------------------------------------------------------------
+// A client's own ICC output profile as a seventh print condition, converted here by LittleCMS (vendor/lcms-wasm, MIT). The library
+// is fetched only when a profile is added (or one saved in this browser is restored). The profile file is kept in IndexedDB (too large
+// for localStorage); localStorage keeps its name, size, SHA-256, the stated ink limit and whether it is the selected condition.
+// Until project files carry it (pe-update73), the profile belongs to this browser, not to the project, and is not in any export.
+const CLIENT_KEY = 'pe.client.v1';
+const CL = { meta: null, cond: null, status: 'none', error: null, limitError: null, storeNote: null, busy: false }; // error: { title, text }
+let lcmsP = null;
+function loadLcms() {
+  if (!lcmsP) {
+    lcmsP = (async () => {
+      const r = await fetch('lib/lcms.wasm'); if (!r.ok) throw new Error(`lcms.wasm ${r.status}`);
+      const wasmBinary = await r.arrayBuffer();
+      const mod = await import(new URL('lib/lcms.js', document.baseURI).href);
+      return mod.instantiate({ wasmBinary });
+    })();
+    lcmsP.catch(() => { lcmsP = null; });
+  }
+  return lcmsP;
+}
+function idbOpen() {
+  return new Promise((res, rej) => { const r = indexedDB.open('pe-client', 1); r.onupgradeneeded = () => r.result.createObjectStore('profiles'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function idbDo(mode, fn) {
+  const db = await idbOpen();
+  try { return await new Promise((res, rej) => { const tx = db.transaction('profiles', mode); const st = tx.objectStore('profiles'); let out; const q = fn(st); if (q) q.onsuccess = () => { out = q.result; }; tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); }); }
+  finally { db.close(); }
+}
+const idbPutProfile = (sha, bytes) => idbDo('readwrite', (st) => { st.clear(); st.put(bytes, sha); });
+const idbGetProfile = (sha) => idbDo('readonly', (st) => st.get(sha));
+const idbClearProfiles = () => idbDo('readwrite', (st) => { st.clear(); });
+function saveClientMeta() { try { if (CL.meta) localStorage.setItem(CLIENT_KEY, JSON.stringify(CL.meta)); else localStorage.removeItem(CLIENT_KEY); } catch (e) { /* storage unavailable: the profile lasts until the page closes */ } }
+/** The print condition shown on Analyze and Checks: the client's when it is loaded and chosen, else the project's built-in one. */
+const selId = () => (CL.cond && CL.meta && CL.meta.selected ? PE.CLIENT_ID : S.profile);
+/** The tables plus the client condition, when one is loaded. */
+const printLuts = () => (CL.cond ? { ...(lutStatus === 'ready' ? luts : {}), [PE.CLIENT_ID]: CL.cond } : (lutStatus === 'ready' ? luts : {}));
+const selReady = () => (selId() === PE.CLIENT_ID ? !!CL.cond : lutStatus === 'ready');
+const selName = () => (selId() === PE.CLIENT_ID ? `${CL.cond.label} (client)` : (PROFILES.find((x) => x.id === S.profile) || PROFILES[0]).short);
+async function openClientBytes(bytes, fileName, statedLimit) {
+  const lcms = await loadLcms();
+  const sha256 = await PE.sha256Hex(bytes);
+  const r = PE.openClientProfile(lcms, bytes, { fileName, statedLimit, sha256 });
+  // A thrown error inside the library can leave its instance unusable, so the next profile gets a fresh one (the one in use keeps its own).
+  if (r.fatal) lcmsP = null;
+  return { r, sha256 };
+}
+async function addClientProfile(file) {
+  CL.error = null; CL.limitError = null;
+  let bytes;
+  const refocus = () => { const b = document.getElementById('client-add'); if (b) b.focus(); };
+  const refuse = (text) => { CL.busy = false; CL.error = { title: 'Profile not added. ', text }; render(); say(`Profile not added. ${text}`); refocus(); };
+  try { bytes = new Uint8Array(await file.arrayBuffer()); } catch (e) { refuse('The file could not be read.'); return; }
+  const head = PE.checkProfileFile(bytes);
+  if (!head.ok) { refuse(head.reason); return; }
+  CL.busy = true; render(); say('Checking the profile.');
+  let out;
+  try { out = await openClientBytes(bytes, file.name, null); }
+  catch (e) { refuse('The color engine (LittleCMS) did not load, so a client profile cannot be used here right now. The six built-in conditions still work.'); return; }
+  CL.busy = false;
+  if (!out.r.ok) { refuse(out.r.reason); return; }
+  if (CL.cond) CL.cond.close();
+  CL.cond = out.r.condition; CL.status = 'ready';
+  CL.meta = { sha256: out.sha256, name: CL.cond.label, fileName: file.name, size: bytes.length, statedLimit: null, selected: true };
+  saveClientMeta();
+  try { await idbPutProfile(out.sha256, bytes); CL.storeNote = null; } catch (e) { CL.storeNote = 'This browser could not keep the file, so the profile lasts until this page is closed.'; }
+  render(); say(`Client profile added: ${CL.cond.label}. It is now the selected print condition.`); refocus();
+}
+async function restoreClientProfile() {
+  let meta = null;
+  try { meta = JSON.parse(localStorage.getItem(CLIENT_KEY) || 'null'); } catch (e) { meta = null; }
+  if (!meta || typeof meta.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(meta.sha256)) return;
+  // Read as untrusted: only known fields, of the right kind; the profile's own name comes back from the file itself.
+  const lim = PE.parseStatedLimit(meta.statedLimit == null ? '' : String(meta.statedLimit));
+  meta = { sha256: meta.sha256, name: String(meta.name || '').slice(0, 80), fileName: String(meta.fileName || '').slice(0, 200), size: Number(meta.size) || 0, statedLimit: lim.ok ? lim.value : null, selected: meta.selected === true };
+  CL.meta = meta; CL.status = 'restoring'; CL.busy = true; render();
+  try {
+    const stored = await idbGetProfile(meta.sha256);
+    if (!stored) throw new Error('missing');
+    const bytes = new Uint8Array(stored);
+    const { r, sha256 } = await openClientBytes(bytes, meta.fileName, meta.statedLimit ?? null);
+    if (!r.ok || sha256 !== meta.sha256) throw new Error(r.ok ? 'changed' : r.reason);
+    CL.cond = r.condition; CL.status = 'ready'; meta.name = r.condition.label; meta.size = bytes.length;
+  } catch (e) {
+    CL.cond = null; CL.meta = null; CL.status = 'none'; saveClientMeta();
+    CL.error = { title: 'Client profile not restored. ', text: `The profile saved in this browser (${meta.name || 'unnamed'}) could not be opened again, so it was set aside. Add it again to use it.` };
+  }
+  CL.busy = false; render();
+}
+async function removeClientProfile() {
+  const name = CL.cond ? CL.cond.label : 'The client profile';
+  if (CL.cond) CL.cond.close();
+  CL.cond = null; CL.meta = null; CL.status = 'none'; CL.error = null; CL.limitError = null; CL.storeNote = null;
+  saveClientMeta();
+  try { await idbClearProfiles(); } catch (e) { /* nothing stored */ }
+  render(); say(`${name} removed. The print condition is back to ${selName()}.`);
+  const b = document.getElementById('client-add'); if (b) b.focus();
+}
+function setStatedLimit(text) {
+  const r = PE.parseStatedLimit(text);
+  if (r.ok && !CL.limitError && r.value === (CL.meta.statedLimit ?? null)) return;
+  if (!r.ok) { CL.limitError = r.reason; render(); const el = document.getElementById('client-limit'); if (el) el.focus(); return; }
+  CL.limitError = null; CL.cond = CL.cond.withStatedLimit(r.value); CL.meta.statedLimit = r.value; saveClientMeta();
+  render(); say(r.value == null ? `Ink limit back to the estimate, about ${CL.cond.estimate ? CL.cond.estimate.rounded : '?'}%.` : `Ink limit set to ${r.value}%, as the printer states.`);
+}
+
 // --- shared building blocks ---------------------------------------------------------------------------------------
 function tierPill(tier) {
   const r = TIERS.indexOf(tier);
@@ -373,9 +478,8 @@ function analyzeOverview(list) {
   const map = Object.fromEntries(list.map((x) => [x.id, x.rec.hex]));
   const cvd = PE.cvdDistinctPairs(map);
   const labelOf = (id) => (list.find((x) => x.id === id) || {}).label || id;
-  const prof = PROFILES.find((x) => x.id === S.profile) || PROFILES[0];
   const rows = list.map((x) => {
-    const a = PE.analyze(x.rec.hex, lutStatus === 'ready' ? luts : {}); const p = a.print[S.profile];
+    const a = PE.analyze(x.rec.hex, printLuts()); const p = a.print[selId()];
     const acc = PE.accessibilityOf(x.rec.hex);
     const mine = cvd.filter((f) => f.a === x.id || f.b === x.id);
     const partners = [...new Set(mine.map((f) => labelOf(f.a === x.id ? f.b : f.a)))];
@@ -389,16 +493,17 @@ function analyzeOverview(list) {
       h('button', { type: 'button', class: 'btn text small', 'aria-pressed': String(S.focus === x.id), 'aria-label': `Details for ${x.label}`, onclick: () => { S.focus = x.id; commit(); const t = $('#detail-title'); if (t) t.focus(); } }, 'Details')];
   });
   return h('div', { class: 'stack-s' }, h('h3', null, `Every color at a glance (${list.length})`),
-    table(['Color', 'Hex', `CMYK, ${prof.short}`, 'Print gamut', 'On white', 'On black', 'Color-blind views', 'Details'], rows, [4, 5]),
+    table(['Color', 'Hex', `CMYK, ${selName()}`, 'Print gamut', 'On white', 'On black', 'Color-blind views', 'Details'], rows, [4, 5]),
     h('p', { class: 'small muted' }, cvd.length ? `Close under color-blind simulation (ΔE00 under 10, a convention): ${cvd.map((f) => `${labelOf(f.a)} and ${labelOf(f.b)} under ${f.type} (${f.dE00.toFixed(1)})`).join('; ')}. Pair those colors with a label, shape or position, not color alone (WCAG 1.4.1).` : 'Every pair stays distinct under protan, deutan and tritan simulation (Machado et al. 2009, full severity).'));
 }
 function renderAnalyze() {
   const list = brandList();
   const cur = list.find((x) => x.id === S.focus) || list[0];
   const many = list.length > 1;
-  const a = PE.analyze(cur.rec.hex, luts);
-  const p = a.print[S.profile];
+  const a = PE.analyze(cur.rec.hex, printLuts());
+  const p = a.print[selId()];
   const prof = PROFILES.find((x) => x.id === S.profile) || PROFILES[0];
+  const isClient = selId() === PE.CLIENT_ID;
   const spotCard = renderSpot(a, many ? cur.label : 'the seed');
   return h('div', { class: 'stack' },
     h('div', { class: 'stack-s' }, h('h2', { id: 'panel-title', tabindex: '-1' }, many ? 'Analyze the palette' : 'Analyze the seed'),
@@ -418,19 +523,50 @@ function renderAnalyze() {
         h('p', { class: 'small muted' }, 'Lab D50 is the hub for print and spot color: ICC profiles and Pantone reference values use it.')),
       h('div', { class: 'stack' }, h('h4', null, 'Print'),
         h('div', { class: 'stack-s', role: 'group', 'aria-label': 'Print condition' }, REGIONS.map((r) => h('div', { class: 'stack-xs' }, h('span', { class: 'small muted' }, `${r.label}`),
-          segmented(PROFILES.filter((x) => x.region === r.id).map((x) => ({ id: x.id, label: x.short })), S.profile, (id) => { S.profile = id; commit(); }, r.label, 'seg-wrap')))),
-        h('p', { class: 'small' }, h('b', null, `${regionName(prof.region)}. `), prof.where),
-        lutStatus === 'loading' ? h('p', { class: 'muted' }, 'Loading print data…') : lutStatus === 'failed' || !p ? notice('warn', 'The print lookup tables did not load, so print values are unavailable. Screen values above still work.') : printCard(a, p))),
+          segmented(PROFILES.filter((x) => x.region === r.id).map((x) => ({ id: x.id, label: x.short })), selId(), (id) => { S.profile = id; if (CL.meta) { CL.meta.selected = false; saveClientMeta(); } commit(); }, r.label, 'seg-wrap'))),
+          // The client's condition (D52): one option, so a one-button group; it joins the six as one single choice across the groups.
+          CL.cond && h('div', { class: 'stack-xs' }, h('span', { class: 'small muted' }, 'Client printer'),
+            segmented([{ id: PE.CLIENT_ID, label: CL.cond.short }], selId(), () => { CL.meta.selected = true; saveClientMeta(); commit(); }, 'Client printer', 'seg-wrap'))),
+        clientBlock(),
+        isClient ? clientNote() : h('p', { class: 'small' }, h('b', null, `${regionName(prof.region)}. `), prof.where),
+        isClient ? printCard(a, p) : lutStatus === 'loading' ? h('p', { class: 'muted' }, 'Loading print data…') : lutStatus === 'failed' || !p ? notice('warn', 'The print lookup tables did not load, so print values are unavailable. Screen values above still work.') : printCard(a, p))),
     lutStatus === 'ready' && printTable(a),
     spotCard);
 }
+/** Add, replace or remove the client's profile (D52), with the reason when a file is refused. */
+function clientBlock() {
+  const input = h('input', { type: 'file', id: 'client-file', accept: '.icc,.icm', style: 'display:none', 'aria-label': 'Add a client printer profile', tabindex: '-1' });
+  input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) addClientProfile(f); });
+  return h('div', { class: 'stack-s', id: 'client-block' },
+    !CL.cond && !CL.busy && h('p', { class: 'small muted' }, "Have the printer's own ICC profile? Add it as the client's condition beside these six. The file is checked first and stays in this browser."),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'btn outlined small', id: 'client-add', disabled: CL.busy, onclick: () => input.click() }, CL.cond ? 'Replace client profile…' : 'Add client profile…'),
+      CL.cond && h('button', { type: 'button', class: 'btn text small', id: 'client-remove', disabled: CL.busy, onclick: removeClientProfile }, 'Remove client profile'),
+      input),
+    CL.busy && h('p', { class: 'muted' }, CL.status === 'restoring' ? 'Restoring the client profile…' : 'Checking the profile…'),
+    CL.error && notice('fail', h('b', null, CL.error.title), CL.error.text),
+    CL.storeNote && notice('warn', CL.storeNote));
+}
+/** What the client's condition is, how it was checked, and its ink limit (estimate or the printer's figure). */
+function clientNote() {
+  const c = CL.cond, m = CL.meta, i = c.info, est = c.estimate;
+  const same = PE.builtInMatch(c.profileSha256, lutStatus === 'ready' ? luts : {});
+  const idLine = i.idCheck === 'match' ? 'Its Profile ID, the fingerprint inside the file, matches its contents.' : i.idCheck === 'absent' ? 'It carries no Profile ID, so its contents could not be checked against one.' : 'Version 2 profiles carry no Profile ID to check.';
+  return h('div', { class: 'stack-s' },
+    h('p', { class: 'small' }, h('b', null, "Client's condition. "), `${c.label}${m.fileName && m.fileName.replace(/\.(icc|icm)$/i, '') !== c.label.replace(/\.(icc|icm)$/i, '') ? `, from the file ${m.fileName}` : ''} (${Math.round(m.size / 1024).toLocaleString('en-US')} KB, ICC version ${i.version}). Converted in this page by LittleCMS, with the same intent as the six tables. It is the client's own condition, not a reference one, so its values are only as good as the file. ${idLine}`),
+    same && h('p', { class: 'small muted' }, `This is the same file the ${(PROFILES.find((x) => x.id === same.id) || {}).short || same.label} table is computed from (identical SHA-256).`),
+    h('p', { class: 'small muted' }, 'Kept in this browser, apart from the project: it is not in project files or exports yet.'),
+    field('client-limit', 'Ink limit the printer states (%)', m.statedLimit == null ? '' : String(m.statedLimit), { compact: true, onchange: setStatedLimit, onenter: setStatedLimit, error: CL.limitError,
+      support: est ? `Estimated from the profile: about ${est.rounded}%, the highest total ink its tables give (low confidence). A limit the printer states replaces it; leave this blank to use the estimate.` : 'The profile gave no estimate. Enter the limit the printer states.' }));
+}
 function printCard(a, p) {
   const bars = [['C', p.cmyk[0], '#00A0DC'], ['M', p.cmyk[1], '#D6006E'], ['Y', p.cmyk[2], '#F2C600'], ['K', p.cmyk[3], '#222']];
-  const noLimit = p.tacLimit == null, over = !noLimit && p.tac > p.tacLimit;
+  const noLimit = p.tacLimit == null, over = !noLimit && p.tac > p.tacLimit, est = !!p.limitEstimated;
+  const limitText = est ? `Total ink ${p.tac}% of about ${p.tacLimit}%, estimated from the profile` : `Total ink ${p.tac}% of a ${p.tacLimit}% limit${p.client ? ', as the printer states' : ''}`;
   return h('div', { class: 'stack' },
     h('div', { class: 'cmyk', role: 'group', 'aria-label': 'CMYK values' }, bars.map(([n, v, c]) => h('div', { class: 'bar' }, h('b', null, n), h('div', { class: 't' }, h('i', { style: `width:${v}%;background:${c}` })), h('span', { class: 'mono' }, `${v}%`)))),
-    noLimit ? h('div', { class: 'small' }, `Total ink ${p.tac}%. This profile states no ink limit, so there is nothing to check it against.`) : h('div', { class: 'row small' }, h('span', null, `Total ink ${p.tac}% of a ${p.tacLimit}% limit`), pill(over ? '✕ Over limit' : '✓ Within limit', over ? 'fail' : 'pass')),
-    h('div', { class: 'small muted' }, `Rendering intent: ${p.intent}. Brand values, not proofs.`),
+    noLimit ? h('div', { class: 'small' }, `Total ink ${p.tac}%. This profile states no ink limit, so there is nothing to check it against.`) : h('div', { class: 'row small' }, h('span', null, limitText), est ? pill(over ? '! Over the estimate' : '✓ Within the estimate', over ? 'warn' : 'pass') : pill(over ? '✕ Over limit' : '✓ Within limit', over ? 'fail' : 'pass')),
+    h('div', { class: 'small muted' }, p.client ? `Rendering intent: ${p.intent}. Converted directly from the client's profile, not from a table. Brand values, not proofs.` : `Rendering intent: ${p.intent}. Brand values, not proofs.`),
     h('h4', null, 'Screen color and what the press can hold'),
     h('div', { class: 'pair' }, h('div', { style: `background:${a.screen.hex};color:${inkOn(a.screen.hex)}` }, 'Screen', h('span', null, a.screen.hex.toUpperCase())),
       h('div', { style: `background:${p.printableNeighbor.hex};color:${inkOn(p.printableNeighbor.hex)}` }, 'Press neighbor', h('span', null, p.printableNeighbor.hex.toUpperCase()))),
@@ -439,11 +575,16 @@ function printCard(a, p) {
     !p.inGamut && !p.note && h('div', { class: 'small muted' }, 'Screen and print differ visibly. The press neighbor is the closest color this profile can print. The 2.0 threshold is a convention.'));
 }
 function printTable(a) {
-  return h('div', { class: 'stack-s' }, h('h4', null, `All ${PROFILES.length} print conditions`), h('div', { class: 'tbl-wrap' }, h('table', null,
+  const c = a.print[PE.CLIENT_ID];
+  const clientRow = c && h('tr', null, h('td', null, `${c.label} (client)`), h('td', null, "Client's printer"), c.cmyk.map((v) => h('td', { class: 'num' }, v)),
+    h('td', { class: 'num' }, c.tacLimit == null ? `${c.tac} / none` : c.limitEstimated ? `${c.tac} / about ${c.tacLimit}%` : `${c.tac} / ${c.tacLimit}%`),
+    h('td', null, c.inGamut ? pill(`✓ ΔE00 ${c.gamutDE00.toFixed(1)}`, 'pass') : pill(`✕ ΔE00 ${c.gamutDE00.toFixed(1)}`, 'fail')));
+  return h('div', { class: 'stack-s' }, h('h4', null, `All ${PROFILES.length} print conditions${c ? " and the client's" : ''}`), h('div', { class: 'tbl-wrap' }, h('table', null,
     h('thead', null, h('tr', null, ['Profile', 'Region', 'C', 'M', 'Y', 'K', 'Total ink', 'Print gamut'].map((t, i) => h('th', { class: i > 1 && i < 7 ? 'num' : '' }, t)))),
     h('tbody', null, PROFILES.map((x) => { const p = a.print[x.id]; return h('tr', null, h('td', null, x.short), h('td', null, regionName(x.region)), p.cmyk.map((v) => h('td', { class: 'num' }, v)), h('td', { class: 'num' }, p.tacLimit == null ? `${p.tac} / none stated` : `${p.tac} / ${p.tacLimit}%`),
-      h('td', null, p.inGamut ? pill(`✓ ΔE00 ${p.gamutDE00.toFixed(1)}`, 'pass') : pill(`✕ ΔE00 ${p.gamutDE00.toFixed(1)}`, 'fail'))); })))),
-    h('p', { class: 'small muted' }, 'CMYK is rounded to whole percent. The lookup tables agree with LittleCMS to ΔE00 0.15 (95th percentile) and 0.99 (worst case) on the printed color, across all six.'));
+      h('td', null, p.inGamut ? pill(`✓ ΔE00 ${p.gamutDE00.toFixed(1)}`, 'pass') : pill(`✕ ΔE00 ${p.gamutDE00.toFixed(1)}`, 'fail'))); }), clientRow))),
+    h('p', { class: 'small muted' }, 'CMYK is rounded to whole percent. The lookup tables agree with LittleCMS to ΔE00 0.15 (95th percentile) and 0.99 (worst case) on the printed color, across all six.'),
+    c && h('p', { class: 'small muted' }, "The client's row is converted directly by LittleCMS in this page, so it carries no table error; it is only as accurate as the client's file."));
 }
 function renderSpot(a, against) {
   const parsed = PE.parseEntries(S.spot.text, { illuminant: S.spot.illum });
@@ -870,10 +1011,10 @@ function apcaSection(pal) {
     PE.APCA_INFO.version && h('p', { class: 'small muted' }, `Computed with apca-w3 ${PE.APCA_INFO.version} (APCA ${PE.APCA_INFO.algorithm}), used under its W3 license for web-content contrast only.`));
 }
 function printSection(pal) {
-  const name = (PROFILES.find((x) => x.id === S.profile) || {}).short;
+  const name = selName();
   let body = h('span', { class: 'muted' }, 'Print data not loaded.');
-  if (lutStatus === 'ready') {
-    const lab = (hex) => PE.analyze(hex, luts).print[S.profile].printLab;
+  if (selReady()) {
+    const lab = (hex) => PE.analyze(hex, printLuts()).print[selId()].printLab;
     const d = PE.printLegibility(lab(pal.schemes.light.onSurface), lab(pal.schemes.light.surface)).deltaL;
     body = h('div', { class: 'row' }, h('span', null, `onSurface on surface under ${name}: ΔL* ${d}`), pill(d >= 50 ? '✓ Strong' : '! Check', d >= 50 ? 'pass' : 'warn'));
   }
@@ -1122,7 +1263,8 @@ function renderFoot() {
     h('details', null, h('summary', null, 'Print profile notices'),
       h('p', { class: 'small muted' }, 'The print tables are computed from these profiles. The profile files themselves are not part of this tool.'),
       h('p', { class: 'small' }, h('b', null, 'Credit. '), 'The PSO Coated v3 and PSO Uncoated v3 tables are computed from profiles published by ECI European Color Initiative (www.eci.org).'),
-      PROFILE_NOTICES.map(([names, text]) => h('p', { class: 'small' }, h('b', null, `${names}. `), text))),
+      PROFILE_NOTICES.map(([names, text]) => h('p', { class: 'small' }, h('b', null, `${names}. `), text)),
+      h('p', { class: 'small' }, h('b', null, 'Client profiles. '), "A profile you add is converted in this page with LittleCMS 2.16 (MIT License, Copyright © Marti Maria Saguer) through lcms-wasm 1.0.5 (MIT License, Copyright © Matt DesLauriers), fetched only when a profile is added. The file stays in this browser; its terms are between you and whoever made it.")),
     h('p', null, 'Palette Engine was designed and built by Kwade Joslin with Claude. More of his work is at ', h('a', { href: 'https://kwadejoslin.com', target: '_blank', rel: 'noopener noreferrer' }, 'kwadejoslin.com'), '.'));
 }
 let rendering = false, again = false;
@@ -1147,7 +1289,7 @@ function init() {
   $('#reset').addEventListener('click', () => { const b = $('#reset'); if (!resetArmed) { resetArmed = true; b.textContent = 'Click again to clear this project'; setTimeout(() => { resetArmed = false; b.textContent = 'New project'; }, 4000); return; }
     resetArmed = false; b.textContent = 'New project'; S = defaults(); exportUi.results = {}; exportUi.projectMsg = null; exportUi.confirmOpen = false; saveNote = 'Cleared'; try { localStorage.removeItem(STORE_KEY); } catch (e) {} render(); });
   $('#tabs').addEventListener('keydown', onTabKeys);
-  renderFoot(); render(); loadLuts();
+  renderFoot(); render(); loadLuts(); restoreClientProfile();
 }
 window.__PE_APP = { get state() { return S; }, render };
 init();

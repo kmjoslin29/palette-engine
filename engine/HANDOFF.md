@@ -24,9 +24,10 @@ Last reviewed 2026-10-14 (through pe-update60).
 | `project.js` | state | default state, strict validate and parse of project files (version 3; version 1 migrated, version 2 opens unchanged), `supportSlots` (each slot's chosen side as `rec`, the stored record as `stored`, and `choice`), `supportingForPalette`, `existingForPalette`, `neutralSlots`, `slotId`, `slotRoleNames`, `hasSupporting`, and the D47 operations `choiceOf`, `chosenOf`, `setChoice`, `setProposal`, `clearProposal`, `moveToNeutrals`, `restoreNeutral`, `remapTier` |
 | `review.js` | review | `reviewModel`, `distanceLabel`, `deBetween`, `CVD_TYPES`, `CVD_NAMES`, `CVD_LINE` (D48) |
 | `fix.js` | fix | `nearestFix`, `FIX_HUE_LIMIT` (D49) |
+| `profile.js` | client profile | `checkProfileFile` (header, Profile ID), `computeProfileId`, `md5`, `sha256Hex`, `openClientProfile` (a condition with `convert()`, `withStatedLimit`, `close`), `estimateInkLimit`, `roundInk`, `parseStatedLimit`, `builtInMatch`, `CLIENT_ID`, `MAX_PROFILE_BYTES` (D52). Takes the LittleCMS instance as an argument; never loads it |
 | `export/` | exports | `model.js` (one shared model), `forge.js` (Forge tokens and the W3C DTCG file), `css.js`, `markdown.js`, `ase.js`, `zip.js`, `sheet.js` (PDF; exports `Sheet` and its layout helpers), `review-pdf.js` (`buildReviewPdf`, D48), `files.js` (formats, names, `saveShape`), `index.js` |
 
-Outside `engine/`: `web/` (page: `style.css`, `app.js`, `harness.mjs` and the Playwright suites), `build/` (Python LUT and lexicon builds, esbuild bundle, page
+Outside `engine/`: `vendor/lcms-wasm/` (LittleCMS 2.16 as WebAssembly, MIT, for client profiles; hashes in its README), `web/` (page: `style.css`, `app.js`, `harness.mjs` and the Playwright suites), `build/` (Python LUT and lexicon builds, esbuild bundle, page
 and example builders), `data/` (LUTs, lexicon, accuracy report), `examples/fernhill-bakery/` (fictional brand with committed outputs).
 
 `color.js` is the hub every other module pulls OKLCH and Lab D50 numbers from, rather than re-instantiating culori converters.
@@ -52,12 +53,13 @@ and example builders), `data/` (LUTs, lexicon, accuracy report), `examples/fernh
    evidence fit. Accessibility never silently re-ranks or hides a candidate; offer filters instead. Report each accessibility problem with its fix where one exists
    (the nearest passing tone in the same hue).
 10. **Export gate.** Unresolved WCAG AA role-pair failures (no fix, no accepted note) block every export except the project file (`ExportBlockedError`).
-11. **The page declares only the `downloads` capability.** Never declare `db`; it makes the page organization-only.
+11. **Client profiles (D52)** go through `engine/profile.js` only, with the same transforms as `build/lcms.py` (relative + BPC for CMYK; the round trip without BPC; no optimization). Never use the wrapper's `TYPE_*_DBL` constants (its `cmsDoTransform` misreads them); use the Float32 formats in `profile.js`. The six tables stay the default and the reference; a client condition never replaces one. Until pe-update73 it is kept out of project files and exports.
+12. **The page declares only the `downloads` capability.** Never declare `db`; it makes the page organization-only.
 
 ## Tests
 
 `npm test` builds the bundle and page, then runs every engine test (`test_lut`, `lab`, `spot`, `color`, `gamut`, `checks`, `harmony`, `ouluo`, `matcher`,
-`palette`, `analyze`, `export`, `ase`, `project`, `sheet`, `files`, `example`), `web/test_tokens.mjs`, and the Playwright suites (`test_export_ui`, `test_e2e`) in
+`palette`, `analyze`, `export`, `ase`, `project`, `review`, `fix`, `profile`, `sheet`, `files`, `example`), `web/test_tokens.mjs`, and the Playwright suites (`test_export_ui`, `test_e2e`) in
 headless Chromium. The Python lexicon test runs separately (`python build/test_lexicon.py`). CI runs both. Details and what each test can and cannot catch:
 [`docs/06-testing.md`](../docs/06-testing.md).
 
@@ -118,6 +120,8 @@ Start a new session for this. Read `TO-CONFIRM.md` first.
 **Routine: `apca-w3` releases (its licence makes keeping current a duty).** Before each release run `npm view apca-w3 version`. If it is newer than the installed 0.1.9, read its license and release notes, upgrade, run `npm test` (`engine/test_apcastub.mjs` fails if the new version needs more than hex strings or changes its banner), and check the Checks step names the new version. The text on that step is read from the package at build time.
 
 ## Starting a new session
+
+**State on 2026-12-08 (pe-update72):** pe-update71 is committed as 1b6817f. pe-update72 builds the engine and page half of C53 (D52): a client's own printer profile, checked (header, version 4 Profile ID, white and black), converted in the page by the vendored LittleCMS (`vendor/lcms-wasm/`, copied to `lib/` of the built page and fetched only when a profile is added), a Client printer choice on Analyze with its card, table row, ink-limit estimate and stated-limit field, and Checks' print legibility under it. Kept in IndexedDB, outside project files and exports. New suite `engine/test_profile.mjs` (its real-profile checks need the `.icc` files in `profiles/`, or `PE_ICC_DIR`; CI downloads GRACoL); end to end 197 checks. Next: pe-update73 (project file version 4 with the profile embedded, the client's condition in every export and the review PDF).
 
 **State on 2026-12-08 (pe-update71):** pe-update70 is committed as a849cca. pe-update71 adds Brettel et al. (1997) as a second color-blindness opinion (D51, C52 closed): a "Models disagree" note in Checks, a model and severity view switch for the swatches, and a Brettel count in the fix result; flags still come from Machado alone and exports are unchanged. New suite `engine/test_cvd.mjs`; end to end 174 checks. Next: C53, the client printer profile, starting with its probe.
 

@@ -23,7 +23,8 @@ export async function startSite() {
   const server = http.createServer((q, r) => {
     const f = path.join(root, q.url === '/' ? 'index.html' : decodeURIComponent(q.url.split('?')[0]));
     if (!f.startsWith(root) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
-    r.writeHead(200, { 'content-type': f.endsWith('.json') ? 'application/json' : 'text/html; charset=utf-8' }); r.end(fs.readFileSync(f));
+    const type = f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : f.endsWith('.wasm') ? 'application/wasm' : /\.(md|txt)$/.test(f) ? 'text/plain; charset=utf-8' : 'text/html; charset=utf-8';
+    r.writeHead(200, { 'content-type': type }); r.end(fs.readFileSync(f));
   });
   await new Promise((res) => server.listen(0, '127.0.0.1', res));
   return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };

@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Vendored files are kept byte for byte (their SHA-256 is checked in engine/test_profile.mjs)
+vendor/** -text
+*.wasm binary
+*.icc binary

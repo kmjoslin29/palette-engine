@@ -20,6 +20,7 @@ legal advice. Check the current terms before publishing or redistributing.
 | Item | Why | What to do |
 | --- | --- | --- |
 | ICC profiles (GRACoL2013_CRPC6, SWOP2013C3_CRPC5, GRACoL2013UNC_CRPC3, PSOcoated_v3, PSOuncoated_v3_FOGRA52, Coated_Fogra39L_VIGC_260) | Supplied by the ICC registry, PRINTING United Alliance and ECI (the FOGRA39 file is VIGC's, from its ICC Profile Registry page; C23); needed only to rebuild the tables | See [`profiles/README.md`](../profiles/README.md) for sources and hashes |
+| A client's own printer profile | Belongs to whoever made it, usually the printer | A person adds it in the page; it stays in their browser (IndexedDB) and is not uploaded anywhere. Its terms are between them and its maker (D52) |
 | Any Pantone data | Proprietary. No openly licensed Lab dataset exists | Designers paste their own licensed values at run time; the page does not store or transmit them |
 | The raw Jonauskaite et al. (2024) survey file | Kept on the maintainer's machine | Download from the OSF project to re-verify the emotion table |
 
@@ -32,6 +33,7 @@ legal advice. Check the current terms before publishing or redistributing.
 | apca-w3 0.1.9 | APCA contrast (advisory, web only) | "Limited W3 License": web-content contrast only; no alteration of its essential code or constants; no commercial use without a signed agreement except under the W3 arrangement; the name "APCA" may be used only for correct, current implementations. Bundled unmodified, with its license banner. The Checks step names the installed version, read from the package at build time (`build/bundle.mjs`; tested in `engine/test_apcastub.mjs` and the end-to-end suite). Read in full 2026-10-14 and judged to fit this use; the author was not asked (TO-CONFIRM C41, Done) |
 | colorparsley 0.1.8 | A dependency of `apca-w3`; used there by one function, `calcAPCA`, to read colors | AGPL-3.0. **Not shipped:** `build/bundle.mjs` replaces it with `build/stubs/colorparsley-hex.js`, a hex-only module written for this project (the engine passes hex strings only). `engine/test_apcastub.mjs` compares the two on 200,000 random hex strings, 100,000 random color pairs and a 281,216-pair sweep of the RGB cube, and fails if AGPL text appears in the bundles. Installed by `npm ci` for tests only (TO-CONFIRM C41) |
 | pdf-lib 1.17.1 | PDF spec sheet | MIT |
+| lcms-wasm 1.0.5, with LittleCMS 2.16 inside | Converting a client's own printer profile in the page (D52); vendored in `vendor/lcms-wasm/` with both license files and copied into `lib/` of the built page, fetched only when a profile is added | MIT (Matt DesLauriers) and MIT (Marti Maria Saguer). Built from LittleCMS's `src/` only, so none of its GPL plugins are included |
 | esbuild 0.28.2 | Bundling | MIT |
 | Development only: ase-util, markdown-it, postcss, playwright-core | Test readers and browser tests | MIT, MIT, MIT, Apache-2.0 |
 | Python build step: numpy, colour-science | LUT build and test vectors | BSD-3-Clause |

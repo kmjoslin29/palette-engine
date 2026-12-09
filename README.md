@@ -18,7 +18,7 @@ phases. [`docs/02-how-it-was-made.md`](docs/02-how-it-was-made.md) says what tha
 1. **Seed.** Enter a color (hex, `rgb()`, `oklch()`), or pick descriptor words (calm, trustworthy, bold…) and choose from 3–5 candidates.
    Colors outside sRGB are flagged "P3 only" and mapped in, with the original kept. A saved project file can be opened from this step too, to carry on where you left off.
 2. **Analyze.** Screen values (sRGB, OKLCH, HCT, Lab D50); CMYK and total ink for six print conditions, grouped by region (North America: GRACoL 2013 coated, SWOP 2013, GRACoL 2013 uncoated; Europe: PSO Coated v3, PSO Uncoated v3, a FOGRA39 file);
-   a print-gamut flag with the nearest printable color; a scorer that ranks spot colors the designer pastes in.
+   a print-gamut flag with the nearest printable color; a scorer that ranks spot colors the designer pastes in. A client's own printer profile (a CMYK `.icc` file) can be added as a seventh condition, converted in the page by LittleCMS; it stays in the browser and is not yet in project files or exports.
 3. **Supporting colors.** Harmony lenses (analogous, complementary, split, triadic, square, empirical) with the evidence tier on each card.
    A color you entered is the brand's existing color: a lens pick, a typed alternative or a suggested fix for color-blind views becomes its proposal, shown side by side with the distance between them,
    and a switch decides which one the palette and exports use. Grays are flagged and can be kept as brand neutrals (swatches only; the neutral roles come from the seed).
@@ -135,6 +135,7 @@ engine/        The color engine (plain JavaScript modules) and its unit tests
 web/           The page: app.js, style.css, and the browser tests (Playwright)
 build/         Bundling and page build; Python build step for the print tables and lexicon
 data/          Generated data the page loads: six print lookup tables and the approved lexicon
+vendor/        LittleCMS as WebAssembly (lcms-wasm, MIT), used only for a client's own printer profile
 lexicon/       Lexicon source: hue families, emotion weights, the reviewed draft terms
 examples/      A fictional sample brand with all outputs
 profiles/      Where the three ICC profiles go for a rebuild (not stored; see its README)

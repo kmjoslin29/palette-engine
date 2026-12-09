@@ -1,7 +1,8 @@
 // Assembles two copies of the page, plus the print tables they fetch at runtime:
 //   dist/site/         index.html as a fragment (no doctype, charset, viewport or <body>): the claude.ai artifact host wraps it when it publishes.
 //   dist/site-hosted/  the same page as a complete HTML document, for any plain static host (GitHub Pages, Netlify, Cloudflare Pages, a USB stick behind a local server).
-//   Each folder also holds data/lut_*.json (fetched at runtime, so the page needs a server: opening index.html from disk blocks those fetches).
+//   Each folder also holds data/lut_*.json (fetched at runtime, so the page needs a server: opening index.html from disk blocks those fetches),
+//   and lib/lcms.js with lib/lcms.wasm (LittleCMS for a client's own printer profile, D52), fetched only when such a profile is added.
 //   node build/make_page.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -67,13 +68,18 @@ for (const [ok, what] of need) if (!ok) throw new Error(`the built page does not
 
 
 const luts = fs.readdirSync(path.join(root, 'data')).filter((f) => /^lut_.*\.json$/.test(f)).sort();
+// LittleCMS for client profiles (D52): copied as vendored, byte for byte, with both MIT notices beside it.
+const LIB = ['lcms.js', 'lcms.wasm', 'LICENSE-lcms-wasm.md', 'LICENSE-Little-CMS.txt'];
+for (const f of LIB) if (!fs.existsSync(path.join(root, 'vendor', 'lcms-wasm', f))) throw new Error(`vendor/lcms-wasm/${f} is missing`);
 for (const [dir, text] of [['site', html], ['site-hosted', hosted]]) {
   const out = path.join(root, 'dist', dir);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(path.join(out, 'data'), { recursive: true });
   fs.writeFileSync(path.join(out, 'index.html'), text);
   for (const f of luts) fs.copyFileSync(path.join(root, 'data', f), path.join(out, 'data', f));
+  fs.mkdirSync(path.join(out, 'lib'), { recursive: true });
+  for (const f of LIB) fs.copyFileSync(path.join(root, 'vendor', 'lcms-wasm', f), path.join(out, 'lib', f));
 }
 
-console.log(`dist/site/index.html ${(html.length / 1024).toFixed(0)} KB + ${luts.length} LUT files (claude.ai artifact)`);
-console.log(`dist/site-hosted/index.html ${(hosted.length / 1024).toFixed(0)} KB + ${luts.length} LUT files (any static host)`);
+console.log(`dist/site/index.html ${(html.length / 1024).toFixed(0)} KB + ${luts.length} LUT files + lib/ (claude.ai artifact)`);
+console.log(`dist/site-hosted/index.html ${(hosted.length / 1024).toFixed(0)} KB + ${luts.length} LUT files + lib/ (any static host)`);
